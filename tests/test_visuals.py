@@ -7,7 +7,10 @@ from PySide6.QtWidgets import QApplication
 
 from brainstream.devices import make_device
 from brainstream.ui import quality
-from brainstream.ui.visuals import HIampScope, UnicornScope, UnicornSpectrum
+from brainstream.devices.gp3_backends import CalibrationQuality
+from brainstream.ui.visuals import (GP3Calibration, GP3Eyes, GP3Gaze,
+                                    GP3Pupils, HIampScope, UnicornScope,
+                                    UnicornSpectrum)
 
 from conftest import connect_all
 
@@ -109,3 +112,47 @@ def test_two_hiamp_views_show_their_own_channels(tmp_path):
     # Unknown options are ignored.
     first.set_options({"page_size": 5, "first_channel": 999})
     assert first.options()["page_size"] == 16
+
+
+def test_gp3_views(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    device = make_device("gp3", {"mirror_view": False}, tmp_path,
+                         simulate=True)
+    eyes, gaze, pupils = GP3Eyes(device), GP3Gaze(device), GP3Pupils(device)
+    calibration = GP3Calibration(device)
+    other = GP3Gaze(device)
+    assert eyes.eyes.mirror is False
+    assert calibration.summary.text() == "Not calibrated yet."
+    pipeline = connect_all([device])
+    try:
+        _wait(app, 1.5)
+        for view in (eyes, gaze, pupils, calibration, other):
+            view.refresh()
+        assert eyes.eyes.connected
+        assert len(gaze.gaze.trail) > 0
+        assert np.array_equal(gaze.gaze.trail.shape, other.gaze.trail.shape)
+        assert np.isfinite(pupils.pupil_curves["L"].getData()[1]).any()
+    finally:
+        pipeline.stop()
+    for view in (eyes, gaze, pupils):
+        view.reset()
+    assert not eyes.eyes.connected
+    assert len(gaze.gaze.trail) == 0
+    assert len(pupils.pupil_curves["L"].getData()[0] or []) == 0
+
+    # The calibration panel follows the device's calibration, and leaves
+    # what its owner wrote (a calibration's progress) until it changes.
+    calibration.summary.setText("Calibrating… point 3 of 9")
+    calibration.refresh()
+    assert calibration.summary.text() == "Calibrating… point 3 of 9"
+    done = CalibrationQuality(accuracy_deg=0.6, screen=(1920, 1080))
+    device.calibration_done(done)
+    calibration.refresh()
+    assert calibration.badge.text() == "GOOD"
+    assert calibration.summary.text().startswith(f"{done.summary()} · ")
+    assert "earlier session" not in calibration.summary.text()
+    assert calibration.validation.text() == ""
+    check = CalibrationQuality(kind="validation", accuracy_deg=0.8)
+    device.calibration_done(check)
+    calibration.refresh()
+    assert calibration.validation.text() == f"Validation: {check.summary()}"

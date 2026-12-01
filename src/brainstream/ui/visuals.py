@@ -9,15 +9,23 @@ quality judged so far) is its own.
 """
 from __future__ import annotations
 
-from PySide6.QtWidgets import QComboBox, QGroupBox, QWidget
+from datetime import datetime
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtWidgets import (QComboBox, QGroupBox, QLabel, QVBoxLayout,
+                               QWidget)
 
 from .. import presets
 from ..devices.base import Device
+from ..devices.gp3 import COL, GP3Device
+from ..devices.gp3_backends import EyeView
 from ..devices.hiamp import HIampDevice
 from ..devices.unicorn import EEG, NUM_EEG, SAMPLING_RATE, UnicornDevice
 from . import power_spectrum as spectrum
-from . import quality
-from .forms import SourceToggle, fill_panel, row
+from . import quality, theme
+from .eye_widgets import EYE_COLOURS, EyeViewWidget, GazeScreen, QualityPlot
+from .forms import SourceToggle, fill_panel, hint, row
 from .multi_scope import MultiScope
 from .scope import Scope
 from .spectrum_view import SpectrumView
@@ -234,3 +242,174 @@ class HIampScope(_SourceVisual):
         if raw and filled and shown:
             buffer[:, shown] -= buffer[:filled, shown].mean(axis=0)
         self.scope.show(buffer, total, d.rate, shown, d.trigger_column())
+
+
+# -- Gazepoint GP3 ------------------------------------------------------------
+
+#: Gaze samples the GP3's views draw from: ten seconds at 60 Hz.
+GP3_ROWS = 600
+#: Of which the gaze trail shows the last half second.
+TRAIL_ROWS = 30
+RATING = {"good": theme.GOOD, "fair": theme.WARNING, "poor": theme.BAD}
+
+
+class GP3Eyes(Visual):
+    """The eyes as the GP3's camera sees them (or, remotely, where its
+    pupils are), with the head distance."""
+
+    def __init__(self, device: GP3Device, parent=None):
+        self.eyes = EyeViewWidget()
+        super().__init__(device, "Eyes", self.eyes, parent=parent)
+        self.apply_config()
+
+    def apply_config(self) -> None:
+        self.eyes.mirror = self.device.config.mirror_view
+
+    def reset(self) -> None:
+        self.eyes.show_view(EyeView(), connected=False)
+
+    def refresh(self) -> None:
+        d = self.device
+        if d.backend is None or d.graph is None:
+            return
+        self.eyes.show_view(d.backend.eye_view())
+
+
+class GP3Gaze(Visual):
+    """Where the participant looks on the screen: the last half second of
+    gaze, and the current fixation."""
+
+    def __init__(self, device: GP3Device, parent=None):
+        self.gaze = GazeScreen()
+        super().__init__(device, "Gaze on screen", self.gaze, parent=parent)
+
+    def reset(self) -> None:
+        self.gaze.show_gaze(np.empty((0, 2)), None, self.gaze.screen_size)
+
+    def refresh(self) -> None:
+        d = self.device
+        backend, graph = d.backend, d.graph
+        if backend is None or graph is None:
+            return
+        rows = graph.tap.latest(GP3_ROWS)
+        if len(rows) == 0:
+            return
+        recent = rows[-TRAIL_ROWS:]
+        ok = recent[:, COL["BPOGV"]] > 0
+        trail = recent[ok][:, [COL["BPOGX"], COL["BPOGY"]]]
+        last = rows[-1]
+        fixation = ((last[COL["FPOGX"]], last[COL["FPOGY"]])
+                    if last[COL["FPOGV"]] > 0 else None)
+        screen = (backend.screen.width, backend.screen.height)
+        self.gaze.show_gaze(trail, fixation, screen)
+
+
+class GP3Pupils(Visual):
+    """Each pupil's size over the last ten seconds."""
+
+    def __init__(self, device: GP3Device, parent=None):
+        plot = pg.PlotWidget()
+        plot.setBackground(theme.WINDOW)
+        item = plot.getPlotItem()
+        item.setMenuEnabled(False)
+        item.hideButtons()
+        item.setMouseEnabled(False, False)
+        item.showGrid(x=True, y=True, alpha=0.2)
+        item.setLabel("left", "Pupil (mm)", color=theme.MUTED)
+        item.setLabel("bottom", "Time (s)", color=theme.MUTED)
+        item.setYRange(1.5, 7.5)
+        for name in ("left", "bottom"):
+            item.getAxis(name).setPen(pg.mkPen(theme.MUTED))
+            item.getAxis(name).setTextPen(pg.mkPen(theme.TEXT))
+        self.pupil_curves = {
+            side: item.plot(pen=pg.mkPen(EYE_COLOURS[side], width=1.5),
+                            connect="finite", name=side)
+            for side in ("L", "R")}
+        self.pupil_item = item
+        super().__init__(device, "Pupils", plot, parent=parent)
+
+    def reset(self) -> None:
+        for curve in self.pupil_curves.values():
+            curve.setData([], [])
+
+    def refresh(self) -> None:
+        d = self.device
+        if d.backend is None or d.graph is None:
+            return
+        rows = d.graph.tap.latest(GP3_ROWS)
+        if len(rows) == 0:
+            return
+        t = rows[:, COL["TIME"]]
+        t = t - t[-1]
+        for side, curve in self.pupil_curves.items():
+            y = rows[:, COL[f"{side}PMM"]].astype(float)
+            y[rows[:, COL[f"{side}PMMV"]] <= 0] = np.nan
+            curve.setData(t, y)
+        self.pupil_item.setXRange(-10, 0, padding=0)
+
+
+class GP3Calibration(Visual):
+    """The last calibration's quality: its rating, its summary, the last
+    validation, and where each eye's gaze landed on the targets.
+
+    ``controls`` (the GP3 page's Calibrate and Validate buttons) go above
+    it; without them, it only shows. It redraws when the calibration or
+    validation changes, not on every frame.
+    """
+
+    def __init__(self, device: GP3Device, parent=None,
+                 controls: tuple = ()):
+        box = QWidget()
+        column = QVBoxLayout(box)
+        column.setContentsMargins(0, 0, 0, 0)
+        for widget in controls:
+            column.addWidget(widget)
+        self.badge = QLabel()
+        self.badge.setObjectName("QualityBadge")
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        column.addWidget(row(self.badge, self.summary, None))
+        self.validation = hint("")
+        column.addWidget(self.validation)
+        self.plot = QualityPlot()
+        column.addWidget(self.plot, 1)
+        self._shown: tuple | None = None
+        super().__init__(device, "Calibration", box, parent=parent)
+        self.show_quality()
+
+    def _key(self) -> tuple:
+        d = self.device
+        return (dict(d.config.last_calibration),
+                dict(d.config.last_validation), bool(d.calibrations))
+
+    def show_quality(self) -> None:
+        """Show the device's last calibration and validation."""
+        d = self.device
+        self._shown = self._key()
+        cal = d.last_calibration
+        self.plot.show_quality(cal)
+        if cal is None:
+            self.badge.setText("")
+            self.badge.setStyleSheet("")
+            self.summary.setText("Not calibrated yet.")
+        else:
+            rating = cal.rating()
+            self.badge.setText(rating.upper())
+            self.badge.setStyleSheet(
+                f"background:{RATING[rating]}; color:#111;")
+            when = datetime.fromtimestamp(cal.created).strftime("%H:%M")
+            current = "" if d.calibrations else " (from an earlier session)"
+            self.summary.setText(f"{cal.summary()} · {when}{current}")
+        val = d.last_validation
+        self.validation.setText(f"Validation: {val.summary()}"
+                                if val else "")
+
+    def apply_config(self) -> None:
+        self.show_quality()
+
+    def reset(self) -> None:
+        self.show_quality()
+
+    def refresh(self) -> None:
+        if self._key() != self._shown:
+            self.show_quality()
