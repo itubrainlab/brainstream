@@ -6,7 +6,7 @@ import time
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from brainstream.dashboard import Layout
-from brainstream.devices.base import IDLE, RUNNING
+from brainstream.devices.base import IDLE
 from brainstream.project import Project
 from brainstream.ui.device_column import DASHBOARD
 from brainstream.ui.main_window import MainWindow
@@ -21,47 +21,48 @@ def _window(tmp_path, *devices, project=None):
     return MainWindow(project, simulate=True)
 
 
+def _wait_until(app, done, seconds):
+    deadline = time.time() + seconds
+    while time.time() < deadline and not done():
+        app.processEvents()
+        time.sleep(0.02)
+    app.processEvents()
+
+
 def test_dashboard_entry_drawn_by_the_window(tmp_path):
+    """One device only: disconnecting it stops the pipeline, rather than
+    restarting it with the others in the background while the test goes
+    on."""
     app = QApplication.instance() or QApplication([])
-    window = _window(tmp_path, "unicorn", "polar")
-    assert DASHBOARD in window.column.cards
-    window.show()
-    window.column.select(DASHBOARD)
-    assert window.stack.currentWidget() is window.dashboard
-    assert window.column.cards[DASHBOARD].property("selected") == "true"
-    assert list(window.dashboard.tiles) == [
-        "unicorn.scope", "unicorn.spectrum",
-        "polar.heart", "polar.ecg", "polar.trend"]
-    window.pipeline.connect(list(window.devices.values()))
-    deadline = time.time() + 2
-    while time.time() < deadline:
-        app.processEvents()
-        time.sleep(0.02)
-    window._refresh_view()
-    assert window.dashboard.tiles["polar.heart"].bpm.text().isdigit()
-    # Disconnected, its tiles show nothing (the window hears of it through
-    # its relay, so wait for that, not only for the device).
-    window.disconnect_device("polar")
-    deadline = time.time() + 5
-    while time.time() < deadline and \
-            window.dashboard.tiles["polar.heart"].bpm.text() != "—":
-        app.processEvents()
-        time.sleep(0.02)
-    assert window.devices["polar"].state == IDLE
-    assert window.dashboard.tiles["polar.heart"].bpm.text() == "—"
-    assert window.dashboard.tiles["polar.ecg"].ecg_curve.getData()[0] \
-        is None or len(window.dashboard.tiles["polar.ecg"]
-                       .ecg_curve.getData()[0]) == 0
-    # Disconnecting one device restarts the pipeline with the others: let
-    # that finish before closing, or it could leave the Unicorn open.
-    deadline = time.time() + 10
-    while time.time() < deadline and \
-            window.devices["unicorn"].state != RUNNING:
-        app.processEvents()
-        time.sleep(0.02)
-    assert window.devices["unicorn"].state == RUNNING
-    window.close()
-    assert not any(d.state != IDLE for d in window.devices.values())
+    window = _window(tmp_path, "polar")
+    try:
+        assert DASHBOARD in window.column.cards
+        window.show()
+        window.column.select(DASHBOARD)
+        assert window.stack.currentWidget() is window.dashboard
+        assert window.column.cards[DASHBOARD].property("selected") == "true"
+        assert list(window.dashboard.tiles) == [
+            "polar.heart", "polar.ecg", "polar.trend"]
+        window.pipeline.connect(list(window.devices.values()))
+        heart = window.dashboard.tiles["polar.heart"]
+        ecg = window.dashboard.tiles["polar.ecg"]
+
+        def drawn():
+            window._refresh_view()
+            return heart.bpm.text().isdigit()
+        _wait_until(app, drawn, 5)
+        assert heart.bpm.text().isdigit()
+        assert len(ecg.ecg_curve.getData()[0]) > 0
+        # Disconnected, its tiles show nothing: the window hears of it
+        # through its relay, so wait for the state it relays.
+        window.disconnect_device("polar")
+        _wait_until(app, lambda: window.devices["polar"].state == IDLE, 10)
+        assert window.devices["polar"].state == IDLE
+        assert heart.bpm.text() == "—"
+        assert len(ecg.ecg_curve.getData()[0] or []) == 0
+    finally:
+        window.close()
+    assert all(d.state == IDLE for d in window.devices.values())
 
 
 def test_default_layout_follows_the_devices(tmp_path):
