@@ -82,6 +82,8 @@ class DashboardPage(QWidget):
         self.devices: dict[str, Device] = {}
         #: The tiles shown, by visualization id, in the layout's order.
         self.tiles: dict[str, Visual] = {}
+        #: Each tile's view settings as it was made, to tell a change.
+        self._made_with: dict[str, dict] = {}
         self._failing: set[str] = set()
         self.show_layout(Layout(), {})
 
@@ -93,6 +95,7 @@ class DashboardPage(QWidget):
         self.layout_ = layout
         self.devices = devices
         self.tiles = {}
+        self._made_with = {}
         self._failing = set()
         body = QWidget()
         grid = QGridLayout(body)
@@ -104,6 +107,7 @@ class DashboardPage(QWidget):
             grid.addWidget(visual, tile.row, tile.col, tile.row_span,
                            tile.col_span)
             self.tiles[tile.id] = visual
+            self._made_with[tile.id] = visual.options()
             rows.update(range(tile.row, tile.row + tile.row_span))
         for col in range(layout.columns):
             grid.setColumnStretch(col, 1)
@@ -121,13 +125,18 @@ class DashboardPage(QWidget):
             f"{shown} visualization{'s' if shown != 1 else ''}")
 
     def current_layout(self) -> Layout:
-        """The layout shown, with each tile's view settings as they are
-        now (e.g. a viewer switched to raw)."""
+        """The layout shown, with the view settings of the tiles whose
+        settings changed since they were made (e.g. a viewer switched to
+        raw); the others keep what the layout had, so an unchanged
+        dashboard gives back the layout it was shown."""
         layout = Layout.from_dict(self.layout_.to_dict())
         for tile in layout.tiles:
             visual = self.tiles.get(tile.id)
-            if visual is not None:
-                tile.options = visual.options()
+            if visual is None:
+                continue
+            options = visual.options()
+            if options != self._made_with.get(tile.id):
+                tile.options = options
         return layout
 
     def visuals_of(self, device_type: str) -> list[Visual]:

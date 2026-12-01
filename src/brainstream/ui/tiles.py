@@ -97,6 +97,17 @@ def layout_for(stored: dict, devices: dict[str, Device]) -> Layout:
                           for spec in specs_of(devices))
 
 
+def add_device(layout: Layout, device_type: str) -> Layout:
+    """Give a device just added to the project its visualizations, on
+    rows of their own below the others' (those it has already keep their
+    place)."""
+    start = layout.rows
+    for spec in specs_of([device_type]):
+        if layout.tile(spec.id) is None:
+            layout.place(spec.id, col_span=spec.col_span, from_row=start)
+    return layout
+
+
 def shown_tiles(layout: Layout, devices: dict[str, Device]
                 ) -> Iterable[tuple]:
     """The layout's tiles that can be shown now, with their spec and
