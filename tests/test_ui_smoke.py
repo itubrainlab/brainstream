@@ -107,3 +107,62 @@ def test_ctrl_c_closes_the_window_and_disconnects(tmp_path):
         signal.signal(signal.SIGINT, before)
     assert not window.isVisible()
     assert not any(d.running for d in window.devices.values())
+
+
+def test_clicking_a_supported_device_does_not_add_it(tmp_path):
+    """Issue #43: only the card's + button adds a device."""
+    from brainstream.ui.device_column import DeviceColumn
+    app = QApplication.instance() or QApplication([])
+    column = DeviceColumn()
+    added = []
+    column.add_requested.connect(added.append)
+    column.rebuild("P", "bids", {})
+    card = column.findChildren(type(column.cards["project"]))
+    supported = [c for c in card if c.property("available") == "true"]
+    assert supported
+    supported[0].clicked.emit()
+    assert added == []
+    supported[0].button.click()
+    assert len(added) == 1
+
+
+def test_new_project_leaves_the_unicorn_out(tmp_path):
+    """Issue #41: a new project has the g.HIamp, not the Unicorn."""
+    from brainstream.devices import DEVICE_TYPES
+    from brainstream.ui.project_dialog import NewProjectDialog
+    app = QApplication.instance() or QApplication([])
+    assert next(iter(DEVICE_TYPES)) == "hiamp"
+    dialog = NewProjectDialog()
+    dialog.name.setText("Lab")
+    dialog.location.edit.setText(str(tmp_path))
+    dialog._create()
+    devices = dialog.project.devices
+    assert "hiamp" in devices and "unicorn" not in devices
+    assert devices["gp3"]["host"] == "10.0.0.2"
+    assert devices["hiamp"]["latency_ms"] == 10.0
+
+
+def test_hiamp_viewer_auto_scaling_and_raw(tmp_path):
+    """Issues #45 and #46: the g.HIamp's viewer scales itself on Auto, and
+    its raw view keeps the traces in their rows."""
+    from brainstream.ui.hiamp_page import AUTO_SCALING
+    app = QApplication.instance() or QApplication([])
+    project = Project.create(tmp_path / "p", "P")
+    project.add_device("hiamp", {"channel_count": 8})
+    window = MainWindow(project, simulate=True)
+    window.show()
+    window.pipeline.connect(list(window.devices.values()))
+    page = window.pages["hiamp"]
+    page.scaling.setCurrentText(AUTO_SCALING)
+    assert window.devices["hiamp"].config.view_scaling == AUTO_SCALING
+    view = page.scope_view          # the page's viewer
+    view.source.raw.setChecked(True)
+    assert view.source.is_raw()
+    deadline = time.time() + 1.5
+    while time.time() < deadline:
+        app.processEvents()
+        page.refresh()
+        time.sleep(0.05)
+    assert view.scope.scale_uv > 0
+    assert "µV per row" in view.scope.item.getAxis("left").labelText
+    window.close()

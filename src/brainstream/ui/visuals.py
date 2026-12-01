@@ -34,7 +34,8 @@ from . import power_spectrum as spectrum
 from . import quality, theme
 from .eye_widgets import EYE_COLOURS, EyeViewWidget, GazeScreen, QualityPlot
 from .forms import SourceToggle, fill_panel, hint, row, table
-from .multi_scope import MultiScope
+from .multi_scope import (AUTO_SCALING, MultiScope, auto_scale,
+                          detrend_sweep)
 from .scope import Scope
 from .spectrum_view import SpectrumView
 
@@ -190,7 +191,10 @@ class HIampScope(_SourceVisual):
 
     Which page, and how many channels it has, are chosen with
     :attr:`page` and :attr:`page_size`: in the panel's corner, or, with
-    ``pickers_in_corner=False``, wherever the owner puts them.
+    ``pickers_in_corner=False``, wherever the owner puts them. The rows'
+    range follows the device's Scaling, which on Auto fits the channels
+    shown (issue #45); raw, each channel is shown without its offset and
+    slow drift (issue #46).
     """
 
     def __init__(self, device: HIampDevice, parent=None,
@@ -206,14 +210,19 @@ class HIampScope(_SourceVisual):
             device, "Data Viewer", self.scope,
             "Filtered: after the view's filter and notch (which are not "
             "recorded). Raw: as acquired and recorded, through the "
-            "amplifier's filters (see Settings).", parent,
+            "amplifier's filters (see Settings), shown without its offset "
+            "and slow drift so that each trace stays in its row.", parent,
             beside=(self.page, self.page_size) if pickers_in_corner else ())
         self.page_size.currentIndexChanged.connect(lambda _: self._pages())
+        # Auto starts from 50 µV, until the first frame fits it.
+        self.scope.set_scale(presets.SCALINGS.get(
+            self.device.config.view_scaling, 50.0))
         self.apply_config()
 
     def apply_config(self) -> None:
-        self.scope.scale_uv = presets.SCALINGS.get(
-            self.device.config.view_scaling, 50.0)
+        scaling = self.device.config.view_scaling
+        if scaling in presets.SCALINGS:
+            self.scope.set_scale(presets.SCALINGS[scaling])
         self._pages()
 
     def _pages(self) -> None:
@@ -263,9 +272,10 @@ class HIampScope(_SourceVisual):
         size = self.page_size.currentData() or DEFAULT_PAGE_SIZE
         shown = columns[start:start + size]
         self.scope.set_channels(names[start:start + len(shown)])
-        filled = min(total, buffer.shape[0])
-        if raw and filled and shown:
-            buffer[:, shown] -= buffer[:filled, shown].mean(axis=0)
+        if raw:
+            detrend_sweep(buffer, total, shown)
+        if d.config.view_scaling == AUTO_SCALING:
+            self.scope.set_scale(auto_scale(buffer, total, shown))
         self.scope.show(buffer, total, d.rate, shown, d.trigger_column())
 
 

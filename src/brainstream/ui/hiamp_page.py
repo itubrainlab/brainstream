@@ -14,6 +14,7 @@ from .. import presets
 from . import icons, theme
 from .device_page import DevicePage
 from .forms import ConfigForm, hint, row
+from .multi_scope import AUTO_SCALING
 from .visuals import HIampScope
 
 
@@ -25,7 +26,11 @@ class HIampPage(DevicePage):
     def __init__(self, device: HIampDevice, parent=None):
         super().__init__(device, parent)
         cfg = device.config
-        self.scaling = self._combo(presets.SCALINGS, cfg.view_scaling)
+        self.scaling = self._combo([AUTO_SCALING, *presets.SCALINGS],
+                                   cfg.view_scaling)
+        self.scaling.setToolTip(
+            "Half the range of each channel's row. Auto fits it to the "
+            "channels shown.")
         self.filter = self._combo(presets.FILTERS, cfg.view_filter)
         self.notch = self._combo(presets.NOTCHES, cfg.view_notch)
         # The viewer, its channel pickers in the page's header.

@@ -3,12 +3,15 @@
 The lab (two computers, see validation/LAB.md), on the recording computer:
 
     python validation/make_project.py "~/brAInStream/lab-validation" --lab \\
-        --stimulus-host 192.168.1.20 --electrodes validation/cap64.txt
+        --electrodes validation/cap64.txt
 
 The same as::
 
     --eeg hiamp --channels 64 --rate 512 --channel-type 64=EOG \\
-    --bandpass 0.01-100 --notch 50 --gp3-host <stimulus> --webcam
+    --bandpass 0.1-100 --notch 50 --gp3-host 10.0.0.2 --webcam
+
+(10.0.0.2 is the lab's stimulus computer; give ``--stimulus-host`` for
+another.)
 
 A single computer with a Unicorn (the first sessions)::
 
@@ -41,17 +44,22 @@ TASK = "facevalidation"
 MARKERS = "brAInStreamValidation"
 
 
+#: The lab's stimulus computer, on the booth's wired network (issue #41).
+LAB_STIMULUS_HOST = "10.0.0.2"
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("folder", help="where the project goes")
     p.add_argument("--name", default="brAInStream validation")
     p.add_argument("--lab", action="store_true",
                    help="the lab's two-computer setup: g.HIamp (64 channels, "
-                        "64 bipolar EOG, 0.01-100 Hz, 50 Hz notch), the GP3 "
+                        "64 bipolar EOG, 0.1-100 Hz, 50 Hz notch), the GP3 "
                         "HD and OBS on the stimulus computer, a camera here")
     p.add_argument("--stimulus-host", default="",
                    help="the stimulus computer (runs opengp3 server, OBS "
-                        "and PsychoPy); sets --gp3-host")
+                        "and PsychoPy); sets --gp3-host (with --lab: "
+                        f"{LAB_STIMULUS_HOST})")
     eeg = p.add_argument_group("EEG")
     eeg.add_argument("--eeg", choices=("unicorn", "hiamp"), default=None)
     eeg.add_argument("--unicorn", default="", help="the Unicorn's serial")
@@ -65,7 +73,7 @@ def parse_args(argv=None):
                      help="a channel that is not EEG, e.g. 64=EOG (repeat)")
     eeg.add_argument("--bandpass", default="",
                      help="the amplifier's band-pass, low-high in Hz, e.g. "
-                          "0.01-100")
+                          "0.1-100")
     eeg.add_argument("--notch", type=float, default=0.0,
                      help="the amplifier's notch, in Hz (50 in Europe)")
     eeg.add_argument("--electrodes", type=Path, default=None,
@@ -95,9 +103,10 @@ def parse_args(argv=None):
     if args.lab:
         args.eeg = args.eeg or "hiamp"
         args.channel_type = args.channel_type or ["64=EOG"]
-        args.bandpass = args.bandpass or "0.01-100"
+        args.bandpass = args.bandpass or "0.1-100"
         args.notch = args.notch or 50.0
         args.webcam = args.webcam or "first"
+        args.stimulus_host = args.stimulus_host or LAB_STIMULUS_HOST
         args.name = args.name if args.name != p.get_default("name") \
             else "brAInStream lab validation"
     if args.stimulus_host:

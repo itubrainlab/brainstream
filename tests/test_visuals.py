@@ -279,3 +279,50 @@ def test_two_video_views_of_one_camera(tmp_path):
     assert first.preview.text() == "Connect to see the video"
     assert first.info.text() == ""
     assert not second.preview.pixmap().isNull()      # its own
+
+
+def test_hiamp_view_follows_auto_scaling_and_detrends_raw(tmp_path,
+                                                        monkeypatch):
+    """Issues #45 and #46, on any g.HIamp viewer (a dashboard's as the
+    page's): the Scaling's Auto fits the rows, and raw traces are taken
+    off their offset and drift (detrend_sweep itself is tested in
+    test_hiamp_view.py; the simulated amplifier hardly drifts)."""
+    from brainstream import presets
+    from brainstream.ui import visuals
+    from brainstream.ui.multi_scope import AUTO_SCALING, AUTO_STEPS
+    app = QApplication.instance() or QApplication([])
+    hundred = next(k for k, v in presets.SCALINGS.items() if v == 100.0)
+    device = make_device("hiamp", {"channel_count": 8,
+                                   "view_scaling": hundred}, tmp_path,
+                         simulate=True)
+    view = HIampScope(device)
+    assert view.scope.scale_uv == 100.0
+    assert view.scope.item.getAxis("left").labelText == "±100 µV per row"
+    device.config.view_scaling = AUTO_SCALING
+    view.apply_config()                  # Auto: kept until a frame fits it
+    assert view.scope.scale_uv == 100.0
+    detrended = []
+    real = visuals.detrend_sweep
+    monkeypatch.setattr(visuals, "detrend_sweep",
+                        lambda *a: (detrended.append(a[2]), real(*a)))
+    fitted = []
+    real_fit = visuals.auto_scale
+    monkeypatch.setattr(visuals, "auto_scale",
+                        lambda *a: fitted.append(real_fit(*a)) or fitted[-1])
+    pipeline = connect_all([device])
+    try:
+        _wait(app, 1.5)
+        view.refresh()                   # filtered: as it is
+        assert detrended == []
+        assert len(fitted) == 1 and fitted[0] in AUTO_STEPS
+        assert view.scope.scale_uv == fitted[0]
+        view.set_options({"raw": True})
+        view.refresh()
+        assert detrended == [device.signal_columns()[:8]]
+        # A fixed scaling is not fitted.
+        device.config.view_scaling = hundred
+        view.apply_config()
+        view.refresh()
+        assert len(fitted) == 2 and view.scope.scale_uv == 100.0
+    finally:
+        pipeline.stop()

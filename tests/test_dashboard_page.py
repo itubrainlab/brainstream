@@ -39,9 +39,9 @@ def test_every_visualization_drawn_live(tmp_path, caplog):
     assert page.count_label.text() == f"{len(SPECS)} visualizations"
     assert page.empty.isHidden() and not page.scroll.isHidden()
     columns = page.layout_.columns
-    assert _place(page, "unicorn.scope") == (0, 0, 1, columns)
-    assert _place(page, "unicorn.spectrum") == (1, 0, 1, 1)
-    assert _place(page, "hiamp.scope")[3] == columns
+    assert _place(page, "hiamp.scope") == (0, 0, 1, columns)
+    assert _place(page, "unicorn.scope") == (1, 0, 1, columns)
+    assert _place(page, "unicorn.spectrum") == (2, 0, 1, 1)
     assert page.tiles["polar.ecg"].title() == "Polar H10 · ECG"
 
     pipeline = connect_all(list(devices.values()))

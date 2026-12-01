@@ -53,9 +53,13 @@ def test_layout_default_or_stored(tmp_path):
     default = layout_for({}, devices)
     assert default.problems() == []
     assert [t.id for t in default.tiles] == [s.id for s in SPECS]
-    eeg = default.tile("unicorn.scope")
-    assert (eeg.row, eeg.col, eeg.col_span) == (0, 0, default.columns)
-    assert default.tile("hiamp.scope").col_span == default.columns
+    # The g.HIamp first, as in the device column (issue #41); both EEG
+    # viewers across the whole width.
+    hiamp = default.tile("hiamp.scope")
+    assert (hiamp.row, hiamp.col, hiamp.col_span) == (0, 0, default.columns)
+    unicorn = default.tile("unicorn.scope")
+    assert (unicorn.row, unicorn.col, unicorn.col_span) == (
+        1, 0, default.columns)
     # A view the configuration hides keeps its place, for when it shows.
     no_clip = _devices(tmp_path, shimmer={"ppg": False})
     assert layout_for({}, no_clip).to_dict() == default.to_dict()

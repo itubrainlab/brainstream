@@ -33,9 +33,9 @@ class TileSpec:
 #: Every visualization, in the order the default layout places them:
 #: device by device as the device column lists them.
 SPECS: tuple[TileSpec, ...] = (
+    TileSpec("hiamp.scope", "Data Viewer", v.HIampScope, FULL_WIDTH),
     TileSpec("unicorn.scope", "Data Viewer", v.UnicornScope, FULL_WIDTH),
     TileSpec("unicorn.spectrum", "Power Spectrum", v.UnicornSpectrum),
-    TileSpec("hiamp.scope", "Data Viewer", v.HIampScope, FULL_WIDTH),
     TileSpec("gp3.eyes", "Eyes", v.GP3Eyes),
     TileSpec("gp3.gaze", "Gaze on screen", v.GP3Gaze),
     TileSpec("gp3.pupils", "Pupils", v.GP3Pupils),

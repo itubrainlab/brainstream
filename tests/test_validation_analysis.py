@@ -448,7 +448,7 @@ def test_make_lab_project(tmp_path):
     assert (hiamp["channel_count"], hiamp["sampling_rate"]) == (64, 512)
     assert hiamp["channel_types"] == ["64=EOG"]
     assert hiamp["electrodes"][-1] == "HEOG"
-    assert "0.01 – 100 Hz" in out.stdout and "50 Hz" in out.stdout
+    assert "0.1 – 100 Hz" in out.stdout and "50 Hz" in out.stdout
     assert devices["gp3"]["host"] == "10.0.0.7"
     assert devices["webcam"]["label"] == "camera"
 
@@ -499,3 +499,69 @@ def test_recordings_from_before_the_rename_are_read(tmp_path, old):
             "brAInStreamValidation", old))
     rec = analyse.load(root, "01")
     assert rec.markers and rec.first("rest_open_start") is not None
+
+
+def _touch(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("")
+    return path
+
+
+def test_locate_expands_home_and_finds_the_session(tmp_path, monkeypatch):
+    """Issue #47: a quoted ~/ path (as the guides give it) and recordings
+    in a session folder are found, or the error says what there is."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    root = tmp_path / "lab" / "bids"
+    _touch(root / "sub-01" / "ses-2" / "eeg"
+           / "sub-01_ses-2_task-facevalidation_run-1_eeg.bdf")
+    found = analyse.locate(Path("~/lab/bids"), "01")
+    assert found == (root.resolve(), "01", "2")
+    assert analyse.locate(Path("~/lab/bids"), "sub-01", "ses-2")[2] == "2"
+    with pytest.raises(SystemExit, match="It has: sub-01"):
+        analyse.locate(Path("~/lab/bids"), "02")
+    with pytest.raises(SystemExit, match="No BIDS folder"):
+        analyse.locate(Path("~/elsewhere"), "01")
+    with pytest.raises(SystemExit, match="Check --task"):
+        analyse.locate(Path("~/lab/bids"), "01", task="rest")
+    _touch(root / "sub-01" / "ses-3" / "eeg"
+           / "sub-01_ses-3_task-facevalidation_run-1_eeg.bdf")
+    with pytest.raises(SystemExit, match="choose one with --ses"):
+        analyse.locate(Path("~/lab/bids"), "01")
+
+
+def test_main_writes_the_report_beside_the_dataset(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    make_dataset(tmp_path / "bids")
+    analyse.main(["~/bids", "--sub", "01"])
+    report = tmp_path / "bids" / "derivatives" / "validation" / "sub-01"
+    assert (report / "report.md").exists()
+    assert not (tmp_path / "~").exists()
+
+
+def test_a_broken_check_still_gives_a_report(tmp_path, monkeypatch):
+    root = make_dataset(tmp_path / "bids")
+
+    def broken(*args, **kwargs):
+        raise ValueError("unexpected")
+    monkeypatch.setattr(analyse, "check_n170", broken)
+    checks = analyse.analyse(root, "01", out=tmp_path / "report")
+    n170 = next(c for c in checks if c.name == "N170")
+    assert n170.passed is None and "unexpected" in n170.lines[0]
+    assert "N170: NOT CHECKED" in (tmp_path / "report" / "report.md"
+                                   ).read_text()
+
+
+def test_lab_project_uses_the_lab_stimulus_computer():
+    """Issue #41: --lab finds the GP3 at 10.0.0.2 unless told otherwise."""
+    spec = importlib.util.spec_from_file_location(
+        "make_project", ROOT / "validation" / "make_project.py")
+    make_project = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(make_project)
+    args = make_project.parse_args(["v", "--lab"])
+    assert args.gp3_host == "10.0.0.2" and args.bandpass == "0.1-100"
+    args = make_project.parse_args(["v", "--lab", "--stimulus-host", "h"])
+    assert args.gp3_host == "h"
+    assert make_project.parse_args(["v"]).gp3_host == "127.0.0.1"
