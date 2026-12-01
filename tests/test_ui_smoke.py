@@ -36,6 +36,15 @@ def test_main_window_simulated(tmp_path):
     for key, page in window.pages.items():
         window.column.select(key)
         page.refresh()
+    # The dashboard: every device's visualizations, drawn together.
+    from brainstream.ui.device_column import DASHBOARD
+    from brainstream.ui.tiles import SPECS
+    window.column.select(DASHBOARD)
+    assert window.stack.currentWidget() is window.dashboard
+    assert list(window.dashboard.tiles) == [spec.id for spec in SPECS]
+    for visual in window.dashboard.tiles.values():
+        visual.refresh()
+    window._refresh_view()
     window._refresh_status()
     assert all(d.running for d in window.devices.values())
     window.close()
