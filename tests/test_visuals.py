@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from brainstream.devices import make_device
 from brainstream.ui import quality
-from brainstream.ui.visuals import UnicornScope, UnicornSpectrum
+from brainstream.ui.visuals import HIampScope, UnicornScope, UnicornSpectrum
 
 from conftest import connect_all
 
@@ -68,3 +68,44 @@ def test_hidden_spectrum_is_not_computed(tmp_path):
             len(spectrum.spectrum.curve.getData()[0]) == 0
     finally:
         pipeline.stop()
+
+
+def test_two_hiamp_views_show_their_own_channels(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    device = make_device("hiamp", {"channel_count": 32,
+                                   "sampling_rate": 256,
+                                   "electrodes": ["Fp1", "Fp2"]},
+                         tmp_path, simulate=True)
+    first, second = HIampScope(device), HIampScope(device)
+    # Its channel pickers are in its own corner unless asked otherwise.
+    assert first.isAncestorOf(first.page)
+    assert first.isAncestorOf(first.page_size)
+    bare = HIampScope(device, pickers_in_corner=False)
+    assert not bare.isAncestorOf(bare.page)
+    assert not bare.isAncestorOf(bare.page_size)
+    assert first.options() == {"raw": False, "page_size": 16,
+                               "first_channel": 0}
+    pipeline = connect_all([device])
+    try:
+        _wait(app, 1.0)
+        first.apply_config()     # connected: the amplifier's channels
+        second.apply_config()
+        assert first.page.count() == 2
+        second.set_options({"raw": True, "page_size": 8,
+                            "first_channel": 24})
+        assert second.options() == {"raw": True, "page_size": 8,
+                                    "first_channel": 24}
+        first.refresh()
+        second.refresh()
+        assert first.scope._names[:3] == ["Fp1", "Fp2", "Ch3"]
+        assert len(first.scope._names) == 16
+        assert second.scope._names == [f"Ch{i}" for i in range(25, 33)]
+        assert np.isfinite(second.scope.curves[0].getData()[1]).any()
+    finally:
+        pipeline.stop()
+    first.reset()
+    assert first.scope.curves[0].getData()[0] is None or \
+        len(first.scope.curves[0].getData()[0]) == 0
+    # Unknown options are ignored.
+    first.set_options({"page_size": 5, "first_channel": 999})
+    assert first.options()["page_size"] == 16

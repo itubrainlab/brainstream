@@ -9,14 +9,16 @@ quality judged so far) is its own.
 """
 from __future__ import annotations
 
-from PySide6.QtWidgets import QGroupBox, QWidget
+from PySide6.QtWidgets import QComboBox, QGroupBox, QWidget
 
 from .. import presets
 from ..devices.base import Device
+from ..devices.hiamp import HIampDevice
 from ..devices.unicorn import EEG, NUM_EEG, SAMPLING_RATE, UnicornDevice
 from . import power_spectrum as spectrum
 from . import quality
-from .forms import SourceToggle, fill_panel
+from .forms import SourceToggle, fill_panel, row
+from .multi_scope import MultiScope
 from .scope import Scope
 from .spectrum_view import SpectrumView
 
@@ -53,12 +55,14 @@ class Visual(QGroupBox):
 
 
 class _SourceVisual(Visual):
-    """A visualization of EEG that can show it filtered or raw."""
+    """A visualization of EEG that can show it filtered or raw. Other
+    controls can go beside the switch, in the panel's corner."""
 
     def __init__(self, device: Device, title: str, content: QWidget,
-                 tip: str, parent=None):
+                 tip: str, parent=None, beside: tuple = ()):
         self.source = SourceToggle(tip)
-        super().__init__(device, title, content, self.source, parent)
+        corner = row(*beside, self.source) if beside else self.source
+        super().__init__(device, title, content, corner, parent)
 
     def options(self) -> dict:
         return {"raw": self.source.is_raw()}
@@ -139,3 +143,94 @@ class UnicornSpectrum(_SourceVisual):
         tap = graph.raw if self.source.is_raw() else graph.scope
         samples = int(spectrum.WINDOW_S * SAMPLING_RATE)
         self.spectrum.show_eeg(tap.latest(samples)[:, EEG])
+
+
+# -- g.tec g.HIamp ------------------------------------------------------------
+
+#: Channels per page of the g.HIamp's viewer.
+PAGE_SIZES = (8, 16, 32, 64)
+DEFAULT_PAGE_SIZE = 16
+
+
+class HIampScope(_SourceVisual):
+    """One page of the g.HIamp's channels, sweeping, with its triggers.
+
+    Which page, and how many channels it has, are chosen with
+    :attr:`page` and :attr:`page_size`: in the panel's corner, or, with
+    ``pickers_in_corner=False``, wherever the owner puts them.
+    """
+
+    def __init__(self, device: HIampDevice, parent=None,
+                 pickers_in_corner: bool = True):
+        self.scope = MultiScope()
+        self.page_size = QComboBox()
+        for n in PAGE_SIZES:
+            self.page_size.addItem(f"{n} per page", n)
+        self.page_size.setCurrentIndex(PAGE_SIZES.index(DEFAULT_PAGE_SIZE))
+        self.page = QComboBox()
+        self.page.setMinimumWidth(110)
+        super().__init__(
+            device, "Data Viewer", self.scope,
+            "Filtered: after the view's filter and notch (which are not "
+            "recorded). Raw: as acquired and recorded, through the "
+            "amplifier's filters (see Settings).", parent,
+            beside=(self.page, self.page_size) if pickers_in_corner else ())
+        self.page_size.currentIndexChanged.connect(lambda _: self._pages())
+        self.apply_config()
+
+    def apply_config(self) -> None:
+        self.scope.scale_uv = presets.SCALINGS.get(
+            self.device.config.view_scaling, 50.0)
+        self._pages()
+
+    def _pages(self) -> None:
+        """The pages of channels, keeping the one shown if it still is."""
+        names = self.device.channel_names()
+        size = self.page_size.currentData() or DEFAULT_PAGE_SIZE
+        current = self.page.currentIndex()
+        self.page.blockSignals(True)
+        self.page.clear()
+        for start in range(0, len(names), size):
+            end = min(start + size, len(names))
+            self.page.addItem(f"{names[start]} – {names[end - 1]}", start)
+        self.page.setCurrentIndex(max(0, min(current, self.page.count() - 1)))
+        self.page.blockSignals(False)
+
+    def reset(self) -> None:
+        self.scope.clear()
+
+    def options(self) -> dict:
+        return {"raw": self.source.is_raw(),
+                "page_size": self.page_size.currentData(),
+                "first_channel": self.page.currentData() or 0}
+
+    def set_options(self, options: dict) -> None:
+        super().set_options(options)
+        index = self.page_size.findData(options.get("page_size"))
+        if index >= 0:
+            self.page_size.setCurrentIndex(index)
+        self._pages()
+        index = self.page.findData(options.get("first_channel"))
+        if index >= 0:
+            self.page.setCurrentIndex(index)
+
+    def refresh(self) -> None:
+        d = self.device
+        graph = d.graph
+        if graph is None:
+            return
+        raw = self.source.is_raw()
+        tap = graph.raw if raw else graph.scope
+        buffer, total = tap.sweep()
+        columns = d.signal_columns()
+        names = d.channel_names()
+        if self.page.count() == 0:
+            self._pages()
+        start = self.page.currentData() or 0
+        size = self.page_size.currentData() or DEFAULT_PAGE_SIZE
+        shown = columns[start:start + size]
+        self.scope.set_channels(names[start:start + len(shown)])
+        filled = min(total, buffer.shape[0])
+        if raw and filled and shown:
+            buffer[:, shown] -= buffer[:filled, shown].mean(axis=0)
+        self.scope.show(buffer, total, d.rate, shown, d.trigger_column())
