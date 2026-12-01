@@ -22,6 +22,50 @@ SECONDS = 10
 PAGE_SIZES = (8, 16, 32, 64)
 #: Points drawn per trace, at most: enough for the eye, light to draw.
 MAX_POINTS = 2000
+#: The Scaling box's entry that fits the range to the signals (issue #45).
+AUTO_SCALING = "Auto"
+#: Auto scaling's ranges (half the row, in µV): 1, 2, 5 steps, so the
+#: range changes in clear steps rather than with every frame.
+AUTO_STEPS = tuple(m * 10.0 ** e for e in range(0, 6) for m in (1, 2, 5))
+
+
+def detrend_sweep(buffer: np.ndarray, total: int,
+                  columns: list[int]) -> None:
+    """Take the straight line that best fits each column's samples, in the
+    order they came, off a sweep buffer (in place): the raw signal's
+    offset and slow drift, which would otherwise carry the traces out of
+    their rows (issue #46)."""
+    capacity = buffer.shape[0]
+    filled = min(total, capacity)
+    if filled < 2 or not columns:
+        return
+    if filled < capacity:
+        slots = np.arange(filled)
+        t = slots.astype(float)
+    else:
+        slots = np.arange(capacity)
+        # The oldest sample is the one just after the cursor.
+        t = ((slots - total % capacity) % capacity).astype(float)
+    t -= t.mean()
+    y = buffer[np.ix_(slots, columns)]
+    mean = y.mean(axis=0)
+    slope = (t @ (y - mean)) / (t @ t)
+    buffer[np.ix_(slots, columns)] = y - mean - np.outer(t, slope)
+
+
+def auto_scale(buffer: np.ndarray, total: int, columns: list[int]) -> float:
+    """Half a row's range, in µV, that fits the shown channels: the first
+    step of :data:`AUTO_STEPS` above most of their samples (a channel or
+    two far out, e.g. off the head, does not shrink every other one)."""
+    filled = min(total, buffer.shape[0])
+    if filled == 0 or not columns:
+        return 50.0
+    y = np.abs(buffer[:filled, columns] - buffer[:filled, columns].mean(0))
+    per_channel = np.percentile(y, 99, axis=0)
+    level = float(np.median(per_channel)) * 1.2
+    if not np.isfinite(level):
+        return 50.0
+    return next((v for v in AUTO_STEPS if v >= level), AUTO_STEPS[-1])
 
 
 class MultiScope(QWidget):
@@ -54,6 +98,13 @@ class MultiScope(QWidget):
         column.setContentsMargins(0, 0, 0, 0)
         column.addWidget(self.plot)
         self._names: list[str] = []
+
+    def set_scale(self, half_range_uv: float) -> None:
+        if half_range_uv != self.scale_uv or \
+                not self.item.getAxis("left").labelText:
+            self.scale_uv = half_range_uv
+            self.item.setLabel("left", f"±{half_range_uv:g} µV per row",
+                               color=theme.MUTED)
 
     def set_channels(self, names: list[str]) -> None:
         if names == self._names:
@@ -116,7 +167,11 @@ class HIampPage(DevicePage):
     def __init__(self, device: HIampDevice, parent=None):
         super().__init__(device, parent)
         cfg = device.config
-        self.scaling = self._combo(presets.SCALINGS, cfg.view_scaling)
+        self.scaling = self._combo([AUTO_SCALING, *presets.SCALINGS],
+                                   cfg.view_scaling)
+        self.scaling.setToolTip(
+            "Half the range of each channel's row. Auto fits it to the "
+            "channels shown.")
         self.filter = self._combo(presets.FILTERS, cfg.view_filter)
         self.notch = self._combo(presets.NOTCHES, cfg.view_notch)
         self.page_size = QComboBox()
@@ -141,11 +196,12 @@ class HIampPage(DevicePage):
         self.page_size.currentIndexChanged.connect(lambda _: self._pages())
 
         self.scope = MultiScope()
-        self.scope.scale_uv = presets.SCALINGS.get(cfg.view_scaling, 50.0)
+        self.scope.set_scale(presets.SCALINGS.get(cfg.view_scaling, 50.0))
         self.source = SourceToggle(
             "Filtered: after the view's filter and notch (which are not "
             "recorded). Raw: as acquired and recorded, through the "
-            "amplifier's filters (see Settings).")
+            "amplifier's filters (see Settings), shown without its offset "
+            "and slow drift so that each trace stays in its row.")
         self.tabs.addTab(panel("Data Viewer", self.scope, self.source),
                          icons.wave(), "Data Viewer")
         self._build_settings()
@@ -313,7 +369,8 @@ class HIampPage(DevicePage):
 
     def _on_scaling(self, name):
         self.device.config.view_scaling = name
-        self.scope.scale_uv = presets.SCALINGS[name]
+        if name in presets.SCALINGS:
+            self.scope.set_scale(presets.SCALINGS[name])
         self.config_changed.emit()
 
     def _on_filter(self, name):
@@ -351,7 +408,8 @@ class HIampPage(DevicePage):
         size = self.page_size.currentData() or 16
         shown = columns[start:start + size]
         self.scope.set_channels(names[start:start + len(shown)])
-        filled = min(total, buffer.shape[0])
-        if raw and filled and shown:
-            buffer[:, shown] -= buffer[:filled, shown].mean(axis=0)
+        if raw:
+            detrend_sweep(buffer, total, shown)
+        if self.scaling.currentText() == AUTO_SCALING:
+            self.scope.set_scale(auto_scale(buffer, total, shown))
         self.scope.show(buffer, total, d.rate, shown, d.trigger_column())

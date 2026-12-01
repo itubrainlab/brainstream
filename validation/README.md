@@ -147,12 +147,16 @@ otherwise OBS sends only part of the screen. Then measure OBS's delay, and
 set it as the Screen Capture's **Delay** in brAInStream:
 
 ```bash
-python validation/screen_delay.py
+python validation/screen_delay.py --project <project>.brainstream
 ```
 
 PsychoPy flashes the screen for half a minute while this times the flashes
-in OBS's NDI stream, as brAInStream receives it. Measure again whenever OBS's
-video settings change.
+in OBS's NDI stream, as brAInStream receives it, and sets the project's
+Screen Capture Delay to the result (close the project in brAInStream
+first; without `--project` it only prints the value). The flashes must be
+on the screen OBS captures: `--screen` chooses it. With OBS on another
+computer (the lab), see [LAB.md](LAB.md#the-screen-captures-delay). Measure
+again whenever OBS's video settings change.
 
 **The face images.** You need a folder of at least 30 face photographs. The
 lab's questionnaire study has 36:

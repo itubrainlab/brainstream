@@ -73,6 +73,11 @@ class FolderField(QWidget):
         self.edit.setText(text)
 
 
+#: Devices a new project leaves out unless ticked: the lab records EEG with
+#: the g.HIamp, so the Unicorn is left out (issue #41).
+NOT_IN_NEW_PROJECTS = {"unicorn"}
+
+
 class NewProjectDialog(QDialog):
     """Name, place, output folder and devices of a new project."""
 
@@ -107,7 +112,7 @@ class NewProjectDialog(QDialog):
         self.devices = {}
         for key, cls in DEVICE_TYPES.items():
             box = QCheckBox(f"{cls.NAME} — {cls.DESCRIPTION}")
-            box.setChecked(True)
+            box.setChecked(key not in NOT_IN_NEW_PROJECTS)
             self.devices[key] = box
             column.addWidget(box)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok

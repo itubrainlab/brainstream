@@ -105,7 +105,7 @@ class FakeServer:
 
 def test_remote_backend_streams_and_calibrates():
     server = FakeServer()
-    cfg = GP3Config(mode="remote", port=server.port,
+    cfg = GP3Config(mode="remote", host="127.0.0.1", port=server.port,
                     remote_calibration_display="here")
     backend = RemoteBackend(cfg)
     rows = []
@@ -149,7 +149,8 @@ def test_remote_backend_streams_and_calibrates():
 
 def test_remote_gp3_hd_is_recognised():
     server = FakeServer(product=("GP3HD", "150"))
-    backend = RemoteBackend(GP3Config(mode="remote", port=server.port))
+    backend = RemoteBackend(GP3Config(mode="remote", host="127.0.0.1",
+                                      port=server.port))
     backend.start()
     try:
         assert (backend.model, backend.rate) == ("GP3 HD", 150.0)
@@ -162,7 +163,8 @@ def test_remote_gp3_hd_is_recognised():
 def test_remote_webcam_is_recognised_and_its_warning_kept():
     # OpenGP3 0.5 serving its webcam eye tracking.
     server = FakeServer(product=("WEBCAM", "30", "NO GAZEPOINT EYE TRACKER"))
-    backend = RemoteBackend(GP3Config(mode="remote", port=server.port))
+    backend = RemoteBackend(GP3Config(mode="remote", host="127.0.0.1",
+                                      port=server.port))
     backend.start()
     try:
         assert (backend.model, backend.rate) == ("Webcam", 30.0)

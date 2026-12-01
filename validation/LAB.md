@@ -51,7 +51,7 @@ a driver or OBS's settings change.
 
 | Device | Where | Settings |
 |---|---|---|
-| g.HIamp | recording computer, USB | 64 channels at 512 Hz. Channels 1–63 EEG, channel 64 bipolar (horizontal EOG). Amplifier filters 0.01–100 Hz band-pass and 50 Hz notch |
+| g.HIamp | recording computer, USB | 64 channels at 512 Hz. Channels 1–63 EEG, channel 64 bipolar (horizontal EOG). Amplifier filters 0.1–100 Hz band-pass and 50 Hz notch |
 | GP3 HD | stimulus computer, USB, under `opengp3 server` | read by brAInStream over the network (Open Gaze API, port 4242). PsychoPy runs its calibration on the same server |
 | OBS | stimulus computer: Display Capture of the participant's screen, NDI output (DistroAV) | received by brAInStream's Screen Capture over the network |
 | Camera | recording computer, USB, pointed at the participant | brAInStream's Video Stream, recording as `recording-camera` |
@@ -101,16 +101,16 @@ and the eye tracker's delays uneven.
 
    ```bash
    python validation/make_project.py "~/brAInStream/lab-validation" --lab \
-       --stimulus-host <stimulus computer's address> \
        --electrodes cap64.txt --screen-width-cm <screen width>
    ```
 
    `--lab` sets up:
    - **g.HIamp:** 64 channels at 512 Hz; channel 64 recorded as EOG
-     (`--channel-type 64=EOG`); the amplifier's 0.01–100 Hz band-pass and
+     (`--channel-type 64=EOG`); the amplifier's 0.1–100 Hz band-pass and
      50 Hz notch, chosen from those the amplifier offers. If it doesn't
      offer them, the script lists the ones it does.
-   - **GP3:** remote, at the stimulus computer.
+   - **GP3:** remote, at the stimulus computer, 10.0.0.2. If its
+     address is another, give it with `--stimulus-host <address>`.
    - **LSL streams:** listening for `brAInStreamValidation`.
    - **Screen Capture:** OBS over NDI.
    - **Video Stream:** the first camera. Give `--webcam "<name>"` to choose
@@ -182,7 +182,40 @@ and the eye tracker's delays uneven.
 
    The Screen Capture's **Delay** (Settings) is taken off the screen
    recording's time stamps. It defaults to 50 ms, measured on the lab's
-   setup; the report says when to change it.
+   setup; measure it as below, and again whenever OBS's video settings
+   change. The report also says when to change it.
+
+### The Screen Capture's Delay
+
+`screen_delay.py` flashes a screen with PsychoPy and times the flashes in
+OBS's NDI stream. The flashes must be on the screen OBS captures, the
+stimulus computer's, while the NDI stream is received where brAInStream
+runs. So it runs in two halves (copy `validation/screen_delay.py` to the
+stimulus computer, beside `face_validation.py`):
+
+1. On the **recording computer**, close the project in brAInStream (the
+   script writes the result into it), then:
+
+   ```bash
+   python validation/screen_delay.py --remote \
+       --project "~/brAInStream/lab-validation/brAInStream lab validation.brainstream"
+   ```
+
+   It waits up to two minutes for the flashes.
+2. On the **stimulus computer**, with OBS running, in the procedure's
+   virtual environment:
+
+   ```bash
+   python screen_delay.py --flash --screen 0
+   ```
+
+   `--screen` is PsychoPy's number for the participant's screen, as given
+   to `face_validation.py`.
+
+After about half a minute the recording computer prints the delay and
+sets it as the Screen Capture's Delay. If it says that the changes were
+not seen, OBS isn't capturing the screen the flashes were on: check
+`--screen` and OBS's Display Capture.
 
 ### The camera
 

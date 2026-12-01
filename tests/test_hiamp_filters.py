@@ -11,8 +11,9 @@ from scipy import signal
 
 from brainstream.bids import read_tsv
 from brainstream.devices import make_device
-from brainstream.devices.hiamp import (NO_FILTER, HIampConfig,
-                                       default_bandpass)
+from brainstream.devices.hiamp import (DEFAULT_LATENCY_MS, NO_FILTER,
+                                       HIampConfig, default_bandpass,
+                                       default_notch)
 from brainstream.pipeline import DeviceError
 from brainstream.project import Project
 from brainstream.recording import Session, Subject
@@ -36,10 +37,22 @@ def test_no_recording_filter_of_its_own():
     assert cfg.chosen_filter("bandpass") is None
 
 
+def test_default_usb_delay():
+    # Issue #48: the g.HIamp's USB link is taken as 10 ms late.
+    assert DEFAULT_LATENCY_MS == 10.0
+    assert HIampConfig().latency_ms == 10.0
+    assert HIampConfig.from_dict({"latency_ms": 3}).latency_ms == 3
+
+
+def f(i, low, high):
+    return {"index": i, "low": low, "high": high, "order": 4, "type": ""}
+
+
 def test_default_bandpass():
-    def f(i, low, high):
-        return {"index": i, "low": low, "high": high, "order": 4, "type": ""}
-    # A 0.1 Hz high-pass with no low-pass first...
+    # The lab's 0.1-100 Hz first (issue #41)...
+    assert default_bandpass([f(0, 0.1, 0), f(1, 0.1, 100), f(2, 0.1, 200)],
+                            512)["index"] == 1
+    # ...else a 0.1 Hz high-pass with no low-pass...
     assert default_bandpass([f(0, 0.1, 30), f(1, 0.1, 0), f(2, 1, 0)],
                             256)["index"] == 1
     # ...or one whose low-pass is at half the sampling rate...
@@ -51,6 +64,14 @@ def test_default_bandpass():
     assert default_bandpass([f(0, 1, 0)], 256) is None
 
 
+def test_default_notch():
+    # Around 50 Hz (issue #41), the narrowest if several.
+    assert default_notch([f(0, 58, 62), f(1, 45, 55), f(2, 48, 52)]
+                         )["index"] == 2
+    assert default_notch([f(0, 58, 62)]) is None
+    assert default_notch([]) is None
+
+
 def test_load_filters_without_connecting(tmp_path):
     _, amp = _device(tmp_path, "load")
     found = amp.load_filters()
@@ -60,9 +81,11 @@ def test_load_filters_without_connecting(tmp_path):
     # Only those for this sampling rate, each with its cut-offs.
     assert all(f["high"] < RATE / 2 for f in offered)
     assert any(f["low"] == 1 and f["high"] == 100 for f in offered)
-    # The first load picks the default: 0.1 Hz, no low-pass.
+    # The first load picks the lab's defaults: 0.1-100 Hz and 50 Hz.
     chosen = amp.config.chosen_filter("bandpass")
-    assert (chosen["low"], chosen["high"]) == (0.1, 0)
+    assert (chosen["low"], chosen["high"]) == (0.1, 100)
+    notch = amp.config.chosen_filter("notch")
+    assert notch["low"] <= 50 <= notch["high"]
     # The amplifier was released: it connects, and loads while connected.
     amp.start()
     try:
@@ -84,7 +107,7 @@ def test_first_connect_uses_the_default(tmp_path):
     assert amp.config.known_filters("bandpass")
     used = meta["HardwareFilters"]["Amplifier band-pass"]
     assert (used["LowerCutoffFrequency"], used["UpperCutoffFrequency"]) \
-        == (0.1, "n/a")
+        == (0.1, 100)
 
 
 def _record(project, amp):
