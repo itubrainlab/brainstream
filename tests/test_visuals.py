@@ -10,7 +10,8 @@ from brainstream.ui import quality
 from brainstream.devices.gp3_backends import CalibrationQuality
 from brainstream.ui.visuals import (GP3Calibration, GP3Eyes, GP3Gaze,
                                     GP3Pupils, HIampScope, PolarEcg,
-                                    PolarHeart, PolarTrend, UnicornScope,
+                                    PolarHeart, PolarTrend, ShimmerGsr,
+                                    ShimmerPpg, ShimmerValue, UnicornScope,
                                     UnicornSpectrum)
 
 from conftest import connect_all
@@ -181,3 +182,44 @@ def test_polar_views(tmp_path):
     assert heart.bpm.text() == "—" and heart.rr.text() == ""
     assert len(ecg.ecg_curve.getData()[0] or []) == 0
     assert len(trend.trend_curve.getData()[0] or []) == 0
+
+
+def test_shimmer_views(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    device = make_device("shimmer", {"ppg": True}, tmp_path, simulate=True)
+    value, gsr, ppg = (ShimmerValue(device), ShimmerGsr(device),
+                       ShimmerPpg(device))
+    assert value.value.text() == "—"
+    pipeline = connect_all([device])
+    try:
+        _wait(app, 1.5)
+        for view in (value, gsr, ppg):
+            view.refresh()
+        assert value.value.text() != "—"
+        assert value.resistance.text().endswith(" kΩ")
+        t, _ = gsr.gsr_curve.getData()
+        assert len(t) > 0 and t[-1] == 0
+        t, _ = ppg.ppg_curve.getData()
+        assert len(t) > 0 and t.min() > -8
+    finally:
+        pipeline.stop()
+    for view in (value, gsr, ppg):
+        view.reset()
+    assert value.value.text() == "—" and value.battery_label.text() == ""
+    assert len(gsr.gsr_curve.getData()[0] or []) == 0
+    assert len(ppg.ppg_curve.getData()[0] or []) == 0
+
+
+def test_shimmer_pulse_needs_the_ear_clip(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    device = make_device("shimmer", {"ppg": False}, tmp_path, simulate=True)
+    gsr, ppg = ShimmerGsr(device), ShimmerPpg(device)
+    pipeline = connect_all([device])
+    try:
+        _wait(app, 1.0)
+        gsr.refresh()
+        ppg.refresh()
+        assert len(gsr.gsr_curve.getData()[0]) > 0
+        assert len(ppg.ppg_curve.getData()[0] or []) == 0
+    finally:
+        pipeline.stop()

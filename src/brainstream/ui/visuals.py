@@ -24,6 +24,7 @@ from ..devices.gp3 import COL, GP3Device
 from ..devices.gp3_backends import EyeView
 from ..devices.hiamp import HIampDevice
 from ..devices.polar import ECG_RATE, PolarDevice
+from ..devices.shimmer import RANGE_SPAN, ShimmerDevice
 from ..devices.unicorn import EEG, NUM_EEG, SAMPLING_RATE, UnicornDevice
 from . import power_spectrum as spectrum
 from . import quality, theme
@@ -545,3 +546,110 @@ class PolarTrend(Visual):
             keep = times > -TREND_SECONDS
             self.trend_curve.setData(times[keep],
                                      np.array([b[2] for b in beats])[keep])
+
+
+# -- Shimmer3 GSR+ ------------------------------------------------------------
+
+GSR_SECONDS = 60
+PPG_SECONDS = 8
+
+
+class ShimmerValue(Visual):
+    """The skin conductance now, big, with the skin's resistance, the
+    unit's range and its battery."""
+
+    def __init__(self, device: ShimmerDevice, parent=None):
+        side = QWidget()
+        column = QVBoxLayout(side)
+        self.value = QLabel("—")
+        self.value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.value.setStyleSheet(f"font-size: 52px; font-weight: 700; "
+                                 f"color: {theme.BRAND};")
+        unit = QLabel("µS skin conductance")
+        unit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        unit.setObjectName("Hint")
+        self.resistance = QLabel()
+        self.resistance.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.range = QLabel()
+        self.range.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.range.setObjectName("Hint")
+        self.battery_label = QLabel()
+        self.battery_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.battery_label.setObjectName("Hint")
+        for w in (self.value, unit, self.resistance, self.range,
+                  self.battery_label):
+            column.addWidget(w)
+        column.addStretch(1)
+        super().__init__(device, "GSR", side, parent=parent)
+        self.reset()
+
+    def reset(self) -> None:
+        self.value.setText("—")
+        self.resistance.setText("")
+        self.range.setText("")
+        self.battery_label.setText("")
+
+    def refresh(self) -> None:
+        d = self.device
+        if d.graph is None:
+            return
+        if d.latest and d.latest[0] == d.latest[0]:
+            us, kohm, band = d.latest
+            self.value.setText(f"{us:.2f}")
+            self.resistance.setText(f"{kohm:.0f} kΩ")
+            self.range.setText(f"range {band} ({RANGE_SPAN[band]})")
+        battery = d.battery
+        self.battery_label.setText(f"Battery {battery:.0f}%" if battery
+                                   is not None else "")
+
+
+def _shimmer_rows(device: ShimmerDevice) -> np.ndarray:
+    """The Shimmer's last minute of samples, oldest first."""
+    rate = float(device.config.sampling_rate)
+    return device.graph.tap.latest(int(GSR_SECONDS * rate))
+
+
+class ShimmerGsr(Visual):
+    """The skin conductance over the last minute."""
+
+    def __init__(self, device: ShimmerDevice, parent=None):
+        gsr, self.gsr_item = time_plot("Conductance (µS)", "Time (s)")
+        self.gsr_item.setXRange(-GSR_SECONDS, 0, padding=0)
+        self.gsr_curve = self.gsr_item.plot(pen=pg.mkPen(theme.BRAND,
+                                                         width=1.5))
+        super().__init__(device, "Skin conductance", gsr, parent=parent)
+
+    def reset(self) -> None:
+        self.gsr_curve.setData([], [])
+
+    def refresh(self) -> None:
+        if self.device.graph is None:
+            return
+        rows = _shimmer_rows(self.device)
+        if len(rows):
+            t = rows[:, 0] - rows[-1, 0]
+            self.gsr_curve.setData(t, rows[:, 1])
+
+
+class ShimmerPpg(Visual):
+    """The ear clip's pulse over the last seconds, when it is recorded."""
+
+    def __init__(self, device: ShimmerDevice, parent=None):
+        ppg, self.ppg_item = time_plot("PPG (mV)", "Time (s)")
+        self.ppg_item.setXRange(-PPG_SECONDS, 0, padding=0)
+        self.ppg_curve = self.ppg_item.plot(pen=pg.mkPen(theme.TEXT,
+                                                         width=1.2))
+        super().__init__(device, "Pulse (ear clip)", ppg, parent=parent)
+
+    def reset(self) -> None:
+        self.ppg_curve.setData([], [])
+
+    def refresh(self) -> None:
+        d = self.device
+        if d.graph is None or not d.config.ppg:
+            return
+        rows = _shimmer_rows(d)
+        if len(rows) and rows.shape[1] > 4:
+            t = rows[:, 0] - rows[-1, 0]
+            keep = t > -PPG_SECONDS
+            self.ppg_curve.setData(t[keep], rows[keep, 4])
