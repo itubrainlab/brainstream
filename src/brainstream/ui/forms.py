@@ -100,6 +100,13 @@ def panel(title: str, content: QWidget, corner: QWidget | None = None
     """Content in a titled group box, as g.Pype widgets are shown, with an
     optional control in its top right corner."""
     box = QGroupBox(title)
+    fill_panel(box, content, corner)
+    return box
+
+
+def fill_panel(box: QGroupBox, content: QWidget,
+               corner: QWidget | None = None) -> None:
+    """Lays out a :func:`panel`'s content (and corner control) in ``box``."""
     column = QVBoxLayout(box)
     column.setContentsMargins(8, 8, 8, 8)
     if corner is not None:
@@ -108,7 +115,6 @@ def panel(title: str, content: QWidget, corner: QWidget | None = None
         header.addWidget(corner)
         column.addLayout(header)
     column.addWidget(content)
-    return box
 
 
 class SourceToggle(QWidget):
@@ -137,6 +143,9 @@ class SourceToggle(QWidget):
 
     def is_raw(self) -> bool:
         return self.raw.isChecked()
+
+    def set_raw(self, on: bool) -> None:
+        (self.raw if on else self.filtered).setChecked(True)
 
 
 def tool(icon, tip: str, size: int = 24) -> QToolButton:

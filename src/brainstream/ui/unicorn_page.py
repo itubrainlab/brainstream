@@ -8,17 +8,13 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QLabel, QPushButton,
                                QSplitter, QWidget)
 
-from ..devices.unicorn import (EEG, GROUPS, HIGHPASS, LOWPASS, NUM_EEG,
-                               HybridBlack,
-                               NYQUIST, SAMPLING_RATE, UnicornDevice,
-                               find_headsets)
+from ..devices.unicorn import (GROUPS, HIGHPASS, LOWPASS, HybridBlack,
+                               NYQUIST, UnicornDevice, find_headsets)
 from .. import presets
-from . import icons, quality, theme
-from . import power_spectrum as spectrum
-from .scope import Scope
-from .spectrum_view import SpectrumView
+from . import icons, theme
 from .device_page import DevicePage
-from .forms import ConfigForm, hint, panel, row, SourceToggle
+from .forms import ConfigForm, hint, row
+from .visuals import UnicornScope, UnicornSpectrum
 
 
 class _Found(QObject):
@@ -27,8 +23,6 @@ class _Found(QObject):
 
 class UnicornPage(DevicePage):
     def __init__(self, device: UnicornDevice, parent=None):
-        self.quality = quality.SignalQuality()
-        self._quality_seen = 0
         super().__init__(device, parent)
         cfg = device.config
 
@@ -52,23 +46,12 @@ class UnicornPage(DevicePage):
         self.spectrum_box.toggled.connect(self._on_spectrum)
 
         # The viewer
-        self.scope = Scope()
-        self.scope.set_scale(presets.SCALINGS.get(cfg.view_scaling, 50.0))
-        self._name_channels()
-        self.scope_source = SourceToggle(
-            "Filtered: the EEG after the view's filter and notch (which are "
-            "not recorded). Raw: as acquired, before the recording filter "
-            "(see Settings).")
-        self.spectrum = SpectrumView()
-        self.spectrum_source = SourceToggle(
-            "Filtered or raw EEG, averaged across the electrodes.")
-        self.spectrum_panel = panel("Power Spectrum", self.spectrum,
-                                    self.spectrum_source)
-        self.spectrum_panel.setVisible(cfg.view_spectrum)
+        self.scope_view = UnicornScope(device)
+        self.spectrum_view = UnicornSpectrum(device)
+        self.spectrum_view.setVisible(cfg.view_spectrum)
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.addWidget(panel("Data Viewer", self.scope,
-                                 self.scope_source))
-        splitter.addWidget(self.spectrum_panel)
+        splitter.addWidget(self.scope_view)
+        splitter.addWidget(self.spectrum_view)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
         self.tabs.addTab(splitter, icons.wave(), "Data Viewer")
@@ -81,12 +64,6 @@ class UnicornPage(DevicePage):
         combo.setCurrentText(current)
         combo.setMinimumWidth(110)
         return combo
-
-    def _name_channels(self):
-        names = self.device.config.electrode_names()
-        self.scope.plot_item.getAxis("left").setTicks([[
-            (NUM_EEG - i - 0.5, name) for i, name in enumerate(names)]
-            + [(-0.5, "TRIG")]])
 
     # -- settings ----------------------------------------------------------------
 
@@ -160,7 +137,7 @@ class UnicornPage(DevicePage):
 
     def _changed(self, attr: str):
         if attr == "electrodes":
-            self._name_channels()
+            self.scope_view.apply_config()
         self.config_changed.emit()
 
     def _search(self):
@@ -194,7 +171,7 @@ class UnicornPage(DevicePage):
 
     def _on_scaling(self, name):
         self.device.config.view_scaling = name
-        self.scope.set_scale(presets.SCALINGS[name])
+        self.scope_view.apply_config()
         self.config_changed.emit()
 
     def _on_filter(self, name):
@@ -207,42 +184,20 @@ class UnicornPage(DevicePage):
 
     def _on_spectrum(self, on):
         self.device.config.view_spectrum = on
-        self.spectrum_panel.setVisible(on)
+        self.spectrum_view.setVisible(on)
         self.config_changed.emit()
 
     # -- live ------------------------------------------------------------------------
 
     def set_state(self, state):
         super().set_state(state)
-        if state != "running" and hasattr(self, "scope"):
-            self.scope.clear()
-            self.spectrum.clear()
-            self.scope.set_quality([quality.UNKNOWN] * NUM_EEG)
-            self.quality.reset()
-            self._quality_seen = 0
+        if state != "running" and hasattr(self, "scope_view"):
+            self.scope_view.reset()
+            self.spectrum_view.reset()
 
     def refresh(self):
-        graph = self.device.graph
-        if graph is None:
-            return
-        raw = self.scope_source.is_raw()
-        buffer, total = (graph.raw if raw else graph.scope).sweep()
-        filled = min(total, buffer.shape[0])
-        if raw and filled:
-            buffer[:, EEG] -= buffer[:filled, EEG].mean(axis=0)
-        self.scope.show_sweep(buffer, total, EEG, graph.trigger)
-        # Signal quality, from the raw EEG not yet judged.
-        seen = graph.raw.total
-        new = seen - self._quality_seen
-        if new > 0:
-            rows = graph.raw.latest(min(new, graph.raw.capacity))
-            self.quality.update(rows[:, EEG])
-            self._quality_seen = seen
-            self.scope.set_quality(self.quality.verdicts())
-        if self.spectrum_panel.isVisible():
-            tap = graph.raw if self.spectrum_source.is_raw() else graph.scope
-            samples = int(spectrum.WINDOW_S * SAMPLING_RATE)
-            self.spectrum.show_eeg(tap.latest(samples)[:, EEG])
+        self.scope_view.refresh()
+        self.spectrum_view.refresh()
 
     def status_icons(self):
         d = self.device
