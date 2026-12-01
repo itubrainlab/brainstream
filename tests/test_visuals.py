@@ -14,7 +14,7 @@ from brainstream.ui.visuals import (GP3Calibration, GP3Eyes, GP3Gaze,
                                     PolarEcg,
                                     PolarHeart, PolarTrend, ShimmerGsr,
                                     ShimmerPpg, ShimmerValue, UnicornScope,
-                                    UnicornSpectrum)
+                                    UnicornSpectrum, VideoView)
 
 from conftest import connect_all
 
@@ -255,3 +255,27 @@ def test_lsl_event_logs(tmp_path):
     first.refresh()
     assert first.events.rowCount() == EVENT_ROWS
     assert first.events.item(0, 2).text() == str(2 + EVENT_ROWS)
+
+
+def test_two_video_views_of_one_camera(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    device = make_device("webcam", {}, tmp_path, simulate=True)
+    first, second = VideoView(device), VideoView(device)
+    for view in (first, second):
+        view.resize(400, 300)
+        view.show()
+        assert view.preview.text() == "Connect to see the video"
+    pipeline = connect_all([device])
+    try:
+        _wait(app, 1.5)
+        for view in (first, second):
+            view.refresh()
+            assert view.preview.pixmap() is not None
+            assert not view.preview.pixmap().isNull()
+            assert view.info.text().endswith(" fps")
+    finally:
+        pipeline.stop()
+    first.reset()
+    assert first.preview.text() == "Connect to see the video"
+    assert first.info.text() == ""
+    assert not second.preview.pixmap().isNull()      # its own

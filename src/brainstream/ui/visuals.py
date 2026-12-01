@@ -14,11 +14,11 @@ from datetime import datetime
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QGroupBox,
-                               QHeaderView, QLabel, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QHeaderView, QLabel, QSizePolicy,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import presets
 from ..devices.base import Device
@@ -29,6 +29,7 @@ from ..devices.lsl import LslDevice
 from ..devices.polar import ECG_RATE, PolarDevice
 from ..devices.shimmer import RANGE_SPAN, ShimmerDevice
 from ..devices.unicorn import EEG, NUM_EEG, SAMPLING_RATE, UnicornDevice
+from ..devices.video import VideoDevice
 from . import power_spectrum as spectrum
 from . import quality, theme
 from .eye_widgets import EYE_COLOURS, EyeViewWidget, GazeScreen, QualityPlot
@@ -696,3 +697,68 @@ class LslEvents(Visual):
                 self.events.setItem(0, c, item)
         while self.events.rowCount() > EVENT_ROWS:
             self.events.removeRow(self.events.rowCount() - 1)
+
+
+# -- Video Stream and Screen Capture ------------------------------------------
+
+
+class Preview(QLabel):
+    """The latest frame, scaled to fit."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumSize(QSize(320, 180))
+        self.setSizePolicy(QSizePolicy.Policy.Ignored,
+                           QSizePolicy.Policy.Ignored)
+        self.setStyleSheet(f"background: {theme.DARK}; color: {theme.MUTED};")
+        self._shown = None
+
+    def show_image(self, image: np.ndarray, key) -> None:
+        if key is self._shown:
+            return
+        self._shown = key
+        rgb = np.ascontiguousarray(image[:, :, ::-1])
+        h, w = rgb.shape[:2]
+        qimage = QImage(rgb.data, w, h, rgb.strides[0],
+                        QImage.Format.Format_RGB888)
+        self.setPixmap(QPixmap.fromImage(qimage).scaled(
+            self.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation))
+
+    def blank(self, text: str) -> None:
+        self._shown = None
+        self.clear()
+        self.setText(text)
+
+
+class VideoView(Visual):
+    """What a camera (or OBS) sends, live, with its size and frame rate."""
+
+    def __init__(self, device: VideoDevice, parent=None):
+        box = QWidget()
+        column = QVBoxLayout(box)
+        column.setContentsMargins(0, 0, 0, 0)
+        self.preview = Preview()
+        column.addWidget(self.preview, 1)
+        self.info = QLabel()
+        self.info.setObjectName("Hint")
+        column.addWidget(self.info)
+        super().__init__(device, "Video", box, parent=parent)
+        self.reset()
+
+    def reset(self) -> None:
+        self.preview.blank("Connect to see the video")
+        self.info.setText("")
+
+    def refresh(self) -> None:
+        d = self.device
+        frame = d.latest()
+        if frame is None:
+            return
+        self.preview.show_image(frame.image, frame)
+        size = d.source.info.get("size", "") if d.source else ""
+        text = f"{d.identity()} · {size} · {d.fps:.1f} fps"
+        if d.recording:
+            text += " · recording"
+        self.info.setText(text)

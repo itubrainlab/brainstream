@@ -4,66 +4,26 @@ from __future__ import annotations
 
 import threading
 
-import numpy as np
-from PySide6.QtCore import QObject, QSize, Qt, Signal
-from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import (QComboBox, QLabel, QPushButton, QSizePolicy,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QComboBox, QPushButton
 
 from ..devices.video import (ObsDevice, VideoDevice, WebcamDevice,
                              find_cameras, find_ndi_sources)
 from . import icons, theme
 from .device_page import DevicePage
-from .forms import ConfigForm, hint, panel, row
+from .forms import ConfigForm, hint, row
+from .visuals import VideoView
 
 
 class _Found(QObject):
     found = Signal(object)
 
 
-class Preview(QLabel):
-    """The latest frame, scaled to fit."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumSize(QSize(320, 180))
-        self.setSizePolicy(QSizePolicy.Policy.Ignored,
-                           QSizePolicy.Policy.Ignored)
-        self.setStyleSheet(f"background: {theme.DARK}; color: {theme.MUTED};")
-        self._shown = None
-
-    def show_image(self, image: np.ndarray, key) -> None:
-        if key is self._shown:
-            return
-        self._shown = key
-        rgb = np.ascontiguousarray(image[:, :, ::-1])
-        h, w = rgb.shape[:2]
-        qimage = QImage(rgb.data, w, h, rgb.strides[0],
-                        QImage.Format.Format_RGB888)
-        self.setPixmap(QPixmap.fromImage(qimage).scaled(
-            self.size(), Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation))
-
-    def blank(self, text: str) -> None:
-        self._shown = None
-        self.clear()
-        self.setText(text)
-
-
 class VideoPage(DevicePage):
     def __init__(self, device: VideoDevice, parent=None):
         super().__init__(device, parent)
-        box = QWidget()
-        column = QVBoxLayout(box)
-        column.setContentsMargins(0, 0, 0, 0)
-        self.preview = Preview()
-        column.addWidget(self.preview, 1)
-        self.info = QLabel()
-        self.info.setObjectName("Hint")
-        column.addWidget(self.info)
-        self.tabs.addTab(panel("Video", box),
-                         icons.device(device.TYPE), "Video")
+        self.video_view = VideoView(device)
+        self.tabs.addTab(self.video_view, icons.device(device.TYPE), "Video")
         self._build_settings()
         self.set_state(device.state)
 
@@ -201,21 +161,11 @@ class VideoPage(DevicePage):
 
     def set_state(self, state):
         super().set_state(state)
-        if hasattr(self, "preview") and state != "running":
-            self.preview.blank("Connect to see the video")
-            self.info.setText("")
+        if hasattr(self, "video_view") and state != "running":
+            self.video_view.reset()
 
     def refresh(self):
-        d = self.device
-        frame = d.latest()
-        if frame is None:
-            return
-        self.preview.show_image(frame.image, frame)
-        size = d.source.info.get("size", "") if d.source else ""
-        text = f"{d.identity()} · {size} · {d.fps:.1f} fps"
-        if d.recording:
-            text += " · recording"
-        self.info.setText(text)
+        self.video_view.refresh()
 
     def status_icons(self):
         d = self.device
