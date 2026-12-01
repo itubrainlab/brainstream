@@ -7,8 +7,10 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QScrollArea, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QVBoxLayout,
+                               QWidget)
 
 from ..dashboard import Layout
 from ..devices.base import RUNNING, Device
@@ -49,6 +51,9 @@ def placed_tiles(layout: Layout, devices: dict[str, Device]) -> list[tuple]:
 class DashboardPage(QWidget):
     """A grid of visualizations of the project's devices."""
 
+    #: Edit layout was pressed.
+    edit_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         column = QVBoxLayout(self)
@@ -67,6 +72,10 @@ class DashboardPage(QWidget):
         #: Controls in the header's right end (e.g. editing the layout).
         self.controls = QHBoxLayout()
         header.addLayout(self.controls)
+        self.edit = QPushButton("Edit layout…")
+        self.edit.setToolTip("Choose the visualizations shown, and where")
+        self.edit.clicked.connect(lambda: self.edit_requested.emit())
+        self.controls.addWidget(self.edit)
         column.addLayout(header)
 
         self.scroll = QScrollArea()

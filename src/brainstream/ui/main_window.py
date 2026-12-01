@@ -25,6 +25,7 @@ from .dashboard_page import DashboardPage
 from .device_column import DASHBOARD, PROJECT, DeviceColumn
 from .device_page import DevicePage
 from .forms import Relay, divider, tool
+from .layout_dialog import LayoutDialog
 from .gp3_page import GP3Page
 from .hiamp_page import HIampPage
 from .lsl_page import LslPage
@@ -135,6 +136,7 @@ class MainWindow(QMainWindow):
         self.project_page.remove_requested.connect(self._remove_device)
         self.stack.addWidget(self.project_page)
         self.dashboard = DashboardPage()
+        self.dashboard.edit_requested.connect(self._edit_dashboard)
         self.stack.addWidget(self.dashboard)
 
         self.status_left = QLabel()
@@ -274,6 +276,16 @@ class MainWindow(QMainWindow):
         shown = layout_for(self.project.dashboard, self.dashboard.devices)
         if layout.to_dict() != shown.to_dict():
             self.project.set_dashboard(layout)
+
+    def _edit_dashboard(self) -> None:
+        """Let the operator choose the dashboard's layout, and keep it in
+        the project."""
+        dialog = LayoutDialog(self.dashboard.current_layout(), self.devices,
+                              self)
+        if dialog.exec() != LayoutDialog.DialogCode.Accepted:
+            return
+        self.project.set_dashboard(dialog.chosen_layout())
+        self._show_dashboard()
 
     def _add_device(self, key: str) -> None:
         if key in self.devices or self._recording():
