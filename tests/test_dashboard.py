@@ -12,22 +12,35 @@ def test_tile_device_and_cells():
 
 
 def test_default_layout_puts_wide_views_across_the_grid():
+    """Wide views take the whole width; each device starts a row of its
+    own, so devices are not mixed in a row."""
     layout = default_layout([("unicorn.scope", FULL_WIDTH),
                              ("unicorn.spectrum", 1),
                              ("polar.ecg", 1),
                              ("polar.heart", 1),
+                             ("polar.trend", 1),
+                             ("polar.extra", 1),
                              ("hiamp.scope", FULL_WIDTH),
                              ("webcam.video", 1)], columns=3)
     places = {t.id: (t.row, t.col, t.row_span, t.col_span)
               for t in layout.tiles}
     assert places == {"unicorn.scope": (0, 0, 1, 3),
                       "unicorn.spectrum": (1, 0, 1, 1),
-                      "polar.ecg": (1, 1, 1, 1),
-                      "polar.heart": (1, 2, 1, 1),
-                      "hiamp.scope": (2, 0, 1, 3),
-                      "webcam.video": (3, 0, 1, 1)}
-    assert layout.rows == 4
+                      "polar.ecg": (2, 0, 1, 1),
+                      "polar.heart": (2, 1, 1, 1),
+                      "polar.trend": (2, 2, 1, 1),
+                      "polar.extra": (3, 0, 1, 1),
+                      "hiamp.scope": (4, 0, 1, 3),
+                      "webcam.video": (5, 0, 1, 1)}
+    assert layout.rows == 6
     assert layout.problems() == []
+
+
+def test_place_from_a_row():
+    layout = Layout(columns=2, tiles=[Tile("a.x", 0, 0)])
+    tile = layout.place("b.x", from_row=2)
+    assert (tile.row, tile.col) == (2, 0)
+    assert layout.first_free() == (0, 1)              # still fills gaps
 
 
 def test_place_fills_gaps_and_clamps_spans():

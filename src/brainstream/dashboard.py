@@ -132,13 +132,14 @@ class Layout:
                 taken.setdefault(cell, t.id)
         return found
 
-    def first_free(self, row_span: int = 1, col_span: int = 1
-                   ) -> tuple[int, int]:
-        """The first place, row by row, where a tile this big fits."""
+    def first_free(self, row_span: int = 1, col_span: int = 1,
+                   from_row: int = 0) -> tuple[int, int]:
+        """The first place, row by row from ``from_row``, where a tile
+        this big fits."""
         col_span = min(max(col_span, 1), self.columns)
         row_span = max(row_span, 1)
         taken = set().union(*(t.cells() for t in self.tiles))
-        row = 0
+        row = max(from_row, 0)
         while True:
             for col in range(self.columns - col_span + 1):
                 cells = {(r, c) for r in range(row, row + row_span)
@@ -150,16 +151,17 @@ class Layout:
     # -- changing ------------------------------------------------------------
 
     def place(self, tile_id: str, row_span: int = 1,
-              col_span: int = 1, options: Optional[dict] = None) -> Tile:
-        """Add a visualization at the first place it fits. A ``col_span``
-        of :data:`FULL_WIDTH`, or wider than the grid, takes the whole
-        width."""
+              col_span: int = 1, options: Optional[dict] = None,
+              from_row: int = 0) -> Tile:
+        """Add a visualization at the first place it fits, from row
+        ``from_row`` on. A ``col_span`` of :data:`FULL_WIDTH`, or wider
+        than the grid, takes the whole width."""
         if self.tile(tile_id) is not None:
             raise ValueError(f"{tile_id} is already in the layout.")
         if col_span == FULL_WIDTH or col_span > self.columns:
             col_span = self.columns
         row_span = max(row_span, 1)
-        row, col = self.first_free(row_span, col_span)
+        row, col = self.first_free(row_span, col_span, from_row)
         tile = Tile(tile_id, row, col, row_span, col_span,
                     dict(options or {}))
         self.tiles.append(tile)
@@ -177,10 +179,17 @@ class Layout:
 def default_layout(visualizations: Iterable[tuple[str, int]],
                    columns: int = DEFAULT_COLUMNS) -> Layout:
     """Every visualization, in the order given, each at the first place it
-    fits. ``visualizations`` are ``(id, col_span)`` pairs; a ``col_span``
-    of :data:`FULL_WIDTH` takes the whole width."""
+    fits, each device's starting on a row of its own, below the others'.
+    ``visualizations`` are ``(id, col_span)`` pairs; a ``col_span`` of
+    :data:`FULL_WIDTH` takes the whole width."""
     layout = Layout(columns=min(max(columns, 1), MAX_COLUMNS))
+    device = None
+    start = 0
     for tile_id, col_span in visualizations:
-        if layout.tile(tile_id) is None:
-            layout.place(tile_id, col_span=col_span)
+        if layout.tile(tile_id) is not None:
+            continue
+        tile_device = tile_id.split(".", 1)[0]
+        if tile_device != device:
+            device, start = tile_device, layout.rows
+        layout.place(tile_id, col_span=col_span, from_row=start)
     return layout
