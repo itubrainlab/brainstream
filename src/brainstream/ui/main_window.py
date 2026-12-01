@@ -14,15 +14,18 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel,
                                QWidget)
 
 from .. import APP_NAME, __version__
+from ..dashboard import Layout
 from ..devices import DEVICE_TYPES, hiamp, make_device
 from ..pipeline import SessionPipeline
 from ..devices.base import IDLE, RUNNING, STARTING, Device
 from ..project import Project
 from ..recording import RecordingResult, Session
 from . import icons, theme
-from .device_column import PROJECT, DeviceColumn
+from .dashboard_page import DashboardPage
+from .device_column import DASHBOARD, PROJECT, DeviceColumn
 from .device_page import DevicePage
 from .forms import Relay, divider, tool
+from .layout_dialog import LayoutDialog
 from .gp3_page import GP3Page
 from .hiamp_page import HIampPage
 from .lsl_page import LslPage
@@ -30,6 +33,7 @@ from .polar_page import PolarPage
 from .shimmer_page import ShimmerPage
 from .project_page import ProjectPage
 from .record_dialog import RecordDialog
+from .tiles import add_device, layout_for
 from .unicorn_page import UnicornPage
 from .video_page import VideoPage
 
@@ -44,6 +48,9 @@ HELP = f"""<h3>{APP_NAME} {__version__}</h3>
 <li><b>Devices</b> (left column): pick one to see its data and settings.
 Add a supported device with <b>+</b>, remove one with <b>×</b>.
 Settings are saved in the project as you change them.</li>
+<li><b>Dashboard</b> (left column): every device's views on one page.
+<b>Edit layout…</b> chooses which, and where in its grid; a view can span
+several rows or columns.</li>
 <li><b>Connect</b> (▶) connects every device; each page also has its own
 Connect button.</li>
 <li><b>Gazepoint GP3</b>: check the eyes in the eye view, then
@@ -131,6 +138,9 @@ class MainWindow(QMainWindow):
         self.project_page.add_requested.connect(self._add_device)
         self.project_page.remove_requested.connect(self._remove_device)
         self.stack.addWidget(self.project_page)
+        self.dashboard = DashboardPage()
+        self.dashboard.edit_requested.connect(self._edit_dashboard)
+        self.stack.addWidget(self.dashboard)
 
         self.status_left = QLabel()
         self.status_right = QLabel()
@@ -142,6 +152,7 @@ class MainWindow(QMainWindow):
             if key in DEVICE_TYPES:
                 self._create_device(key)
         self._rebuild_column()
+        self._show_dashboard()
         first = next(iter(self.devices), PROJECT)
         self.column.select(first)
 
@@ -230,7 +241,7 @@ class MainWindow(QMainWindow):
                     "shimmer": ShimmerPage, "webcam": VideoPage,
                     "obs": VideoPage}[key]
         page = page_cls(device)
-        page.config_changed.connect(lambda k=key: self._save_config(k))
+        page.config_changed.connect(lambda k=key: self._config_changed(k))
         page.connect_requested.connect(
             lambda on, k=key: self.connect_device(k) if on
             else self.disconnect_device(k))
@@ -248,13 +259,50 @@ class MainWindow(QMainWindow):
         if device is not None:
             self.project.set_device_config(key, device.config.to_dict())
 
+    def _config_changed(self, key: str) -> None:
+        self._save_config(key)
+        self.dashboard.config_changed(key)
+
+    # -- the dashboard -----------------------------------------------------------
+
+    def _show_dashboard(self) -> None:
+        """The dashboard as the project lays it out, for its devices now."""
+        self.dashboard.show_layout(
+            layout_for(self.project.dashboard, self.devices), self.devices)
+
+    def _save_dashboard(self) -> None:
+        """Keep the dashboard's view settings (e.g. a viewer switched to
+        raw) in the project, when they changed. While the project has no
+        layout of its own, it keeps none until they differ from the
+        default's, so the default follows the devices added."""
+        layout = self.dashboard.current_layout()
+        shown = layout_for(self.project.dashboard, self.dashboard.devices)
+        if layout.to_dict() != shown.to_dict():
+            self.project.set_dashboard(layout)
+
+    def _edit_dashboard(self) -> None:
+        """Let the operator choose the dashboard's layout, and keep it in
+        the project."""
+        dialog = LayoutDialog(self.dashboard.current_layout(), self.devices,
+                              self)
+        if dialog.exec() != LayoutDialog.DialogCode.Accepted:
+            return
+        self.project.set_dashboard(dialog.chosen_layout())
+        self._show_dashboard()
+
     def _add_device(self, key: str) -> None:
         if key in self.devices or self._recording():
             return
         cls = DEVICE_TYPES[key]
+        self._save_dashboard()
         self.project.add_device(key, cls.CONFIG().to_dict())
         self._create_device(key)
         self._rebuild_column()
+        if self.project.dashboard:
+            # A layout of the project's own: the device's views go below.
+            self.project.set_dashboard(add_device(
+                Layout.from_dict(self.project.dashboard), key))
+        self._show_dashboard()
         self.column.select(key)
 
     def _remove_device(self, key: str) -> None:
@@ -271,17 +319,23 @@ class MainWindow(QMainWindow):
             f"is forgotten.")
         if answer != QMessageBox.StandardButton.Yes:
             return
+        self._save_dashboard()
         self.project.remove_device(key)
         page = self.pages.pop(key)
         self.devices.pop(key)
         self.stack.removeWidget(page)
         page.deleteLater()
         self._rebuild_column()
+        self._show_dashboard()
         self.column.select(PROJECT)
 
     def _select(self, key: str) -> None:
-        widget = self.project_page if key == PROJECT else self.pages.get(key)
+        widget = {PROJECT: self.project_page,
+                  DASHBOARD: self.dashboard}.get(key) or self.pages.get(key)
         if widget is not None:
+            leaving = self.stack.currentWidget() is self.dashboard
+            if leaving and widget is not self.dashboard:
+                self._save_dashboard()
             self.stack.setCurrentWidget(widget)
             if isinstance(widget, DevicePage):
                 widget.shown()
@@ -385,6 +439,7 @@ class MainWindow(QMainWindow):
         page = self.pages.get(key)
         if page is not None:
             page.set_state(state)
+        self.dashboard.set_state(key, state)
         self.column.refresh()
         self._refresh_status()
 
@@ -521,7 +576,9 @@ class MainWindow(QMainWindow):
 
     def _refresh_view(self):
         widget = self.stack.currentWidget()
-        if isinstance(widget, DevicePage):
+        if widget is self.dashboard:
+            self.dashboard.refresh()    # each tile's failure is its own
+        elif isinstance(widget, DevicePage):
             try:
                 widget.refresh()
             except Exception:  # noqa: BLE001 - a frame is not worth a crash
@@ -591,6 +648,10 @@ class MainWindow(QMainWindow):
             log.warning("Still connected on shutdown: %s", ", ".join(still))
         for key in self.devices:
             self._save_config(key)
+        try:
+            self._save_dashboard()
+        except RuntimeError:  # its widgets already deleted by Qt
+            log.warning("Could not keep the dashboard's view settings")
 
     def closeEvent(self, event):
         if self._recording():

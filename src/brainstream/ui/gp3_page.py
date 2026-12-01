@@ -6,24 +6,21 @@ from __future__ import annotations
 import threading
 from typing import Optional
 
-import numpy as np
-import pyqtgraph as pg
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QComboBox, QGridLayout, QLabel, QMessageBox,
-                               QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QMessageBox,
+                               QPushButton, QWidget)
 
-from ..devices.gp3 import COL, MODES, TRACKERS, GP3Device
+from ..devices.gp3 import MODES, TRACKERS, GP3Device
 from ..devices.gp3_backends import (CalibrationDriver, CalibrationFailed,
-                                    CalibrationQuality, EyeView)
+                                    CalibrationQuality)
 from . import icons, theme
 from .calibration_window import CalibrationWindow, screen_for
 from .device_page import DevicePage
-from .eye_widgets import EYE_COLOURS, EyeViewWidget, GazeScreen, QualityPlot
-from .forms import ConfigForm, hint, panel, row
+from .forms import ConfigForm, hint, row
+from .visuals import GP3Calibration, GP3Eyes, GP3Gaze, GP3Pupils
 
 POINTS = {5: "5 points", 9: "9 points", 13: "13 points", 16: "16 points",
           25: "25 points"}
-RATING = {"good": theme.GOOD, "fair": theme.WARNING, "poor": theme.BAD}
 
 
 class _Found(QObject):
@@ -55,13 +52,13 @@ class GP3Page(DevicePage):
         grid = QWidget()
         layout = QGridLayout(grid)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.eyes = EyeViewWidget()
-        self.eyes.mirror = device.config.mirror_view
-        layout.addWidget(panel("Eyes", self.eyes), 0, 0)
+        self.eyes_view = GP3Eyes(device)
+        self.gaze_view = GP3Gaze(device)
+        self.pupils_view = GP3Pupils(device)
+        layout.addWidget(self.eyes_view, 0, 0)
         layout.addWidget(self._calibration_panel(), 0, 1)
-        self.gaze = GazeScreen()
-        layout.addWidget(panel("Gaze on screen", self.gaze), 1, 0)
-        layout.addWidget(panel("Pupils", self._pupil_plot()), 1, 1)
+        layout.addWidget(self.gaze_view, 1, 0)
+        layout.addWidget(self.pupils_view, 1, 1)
         layout.setColumnStretch(0, 1)
         layout.setColumnStretch(1, 1)
         layout.setRowStretch(0, 3)
@@ -74,9 +71,6 @@ class GP3Page(DevicePage):
 
     def _calibration_panel(self) -> QWidget:
         cfg = self.device.config
-        box = QWidget()
-        column = QVBoxLayout(box)
-        column.setContentsMargins(0, 0, 0, 0)
         self.points = QComboBox()
         for n, text in POINTS.items():
             self.points.addItem(text, n)
@@ -93,41 +87,12 @@ class GP3Page(DevicePage):
         self.cancel = QPushButton("Cancel")
         self.cancel.clicked.connect(self._cancel_remote)
         self.cancel.setVisible(False)
-        column.addWidget(row(self.points, self.calibrate, self.validate,
-                             self.cancel, None))
         self.where = hint("")
-        column.addWidget(self.where)
-        self.badge = QLabel()
-        self.badge.setObjectName("QualityBadge")
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
-        column.addWidget(row(self.badge, self.summary, None))
-        self.validation = hint("")
-        column.addWidget(self.validation)
-        self.plot = QualityPlot()
-        column.addWidget(self.plot, 1)
-        return panel("Calibration", box)
-
-    def _pupil_plot(self) -> QWidget:
-        plot = pg.PlotWidget()
-        plot.setBackground(theme.WINDOW)
-        item = plot.getPlotItem()
-        item.setMenuEnabled(False)
-        item.hideButtons()
-        item.setMouseEnabled(False, False)
-        item.showGrid(x=True, y=True, alpha=0.2)
-        item.setLabel("left", "Pupil (mm)", color=theme.MUTED)
-        item.setLabel("bottom", "Time (s)", color=theme.MUTED)
-        item.setYRange(1.5, 7.5)
-        for name in ("left", "bottom"):
-            item.getAxis(name).setPen(pg.mkPen(theme.MUTED))
-            item.getAxis(name).setTextPen(pg.mkPen(theme.TEXT))
-        self.pupil_curves = {
-            side: item.plot(pen=pg.mkPen(EYE_COLOURS[side], width=1.5),
-                            connect="finite", name=side)
-            for side in ("L", "R")}
-        self.pupil_item = item
-        return plot
+        self.calibration_view = GP3Calibration(
+            self.device, controls=(row(self.points, self.calibrate,
+                                       self.validate, self.cancel, None),
+                                   self.where))
+        return self.calibration_view
 
     # -- settings ---------------------------------------------------------------------
 
@@ -282,7 +247,7 @@ class GP3Page(DevicePage):
         if attr == "tracker" and self.device.config.tracker == "webcam":
             self._search_webcams()
         if attr == "mirror_view":
-            self.eyes.mirror = self.device.config.mirror_view
+            self.eyes_view.apply_config()
         self.config_changed.emit()
         self._update_controls()
 
@@ -387,8 +352,9 @@ class GP3Page(DevicePage):
             self.remote_timer.stop()
             return
         done, total = run.progress()
-        self.summary.setText(f"Calibrating on the GP3 computer… point "
-                             f"{min(done, total)} of {total}")
+        self.calibration_view.summary.setText(
+            f"Calibrating on the GP3 computer… point "
+            f"{min(done, total)} of {total}")
         if not run.tick():
             return
         self.remote_timer.stop()
@@ -425,25 +391,7 @@ class GP3Page(DevicePage):
             QMessageBox.warning(self, "Calibration", message)
 
     def _show_quality(self):
-        cal = self.device.last_calibration
-        self.plot.show_quality(cal)
-        if cal is None:
-            self.badge.setText("")
-            self.badge.setStyleSheet("")
-            self.summary.setText("Not calibrated yet.")
-        else:
-            rating = cal.rating()
-            self.badge.setText(rating.upper())
-            self.badge.setStyleSheet(
-                f"background:{RATING[rating]}; color:#111;")
-            from datetime import datetime
-            when = datetime.fromtimestamp(cal.created).strftime("%H:%M")
-            current = "" if self.device.calibrations else \
-                " (from an earlier session)"
-            self.summary.setText(f"{cal.summary()} · {when}{current}")
-        val = self.device.last_validation
-        self.validation.setText(f"Validation: {val.summary()}"
-                                if val else "")
+        self.calibration_view.show_quality()
 
     # -- live ---------------------------------------------------------------------------
 
@@ -452,37 +400,14 @@ class GP3Page(DevicePage):
         if hasattr(self, "calibrate"):
             self._update_controls()
             if state != "running":
-                self.eyes.show_view(EyeView(), connected=False)
-                self.gaze.show_gaze(np.empty((0, 2)), None,
-                                    self.gaze.screen_size)
-                for curve in self.pupil_curves.values():
-                    curve.setData([], [])
+                for view in (self.eyes_view, self.gaze_view,
+                             self.pupils_view):
+                    view.reset()
             self._show_quality()
 
     def refresh(self):
-        d = self.device
-        backend, graph = d.backend, d.graph
-        if backend is None or graph is None:
-            return
-        self.eyes.show_view(backend.eye_view())
-        rows = graph.tap.latest(600)
-        if len(rows) == 0:
-            return
-        recent = rows[-30:]
-        ok = recent[:, COL["BPOGV"]] > 0
-        trail = recent[ok][:, [COL["BPOGX"], COL["BPOGY"]]]
-        last = rows[-1]
-        fixation = ((last[COL["FPOGX"]], last[COL["FPOGY"]])
-                    if last[COL["FPOGV"]] > 0 else None)
-        screen = (backend.screen.width, backend.screen.height)
-        self.gaze.show_gaze(trail, fixation, screen)
-        t = rows[:, COL["TIME"]]
-        t = t - t[-1]
-        for side, curve in self.pupil_curves.items():
-            y = rows[:, COL[f"{side}PMM"]].astype(float)
-            y[rows[:, COL[f"{side}PMMV"]] <= 0] = np.nan
-            curve.setData(t, y)
-        self.pupil_item.setXRange(-10, 0, padding=0)
+        for view in (self.eyes_view, self.gaze_view, self.pupils_view):
+            view.refresh()
 
     def status_icons(self):
         d = self.device

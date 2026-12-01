@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import __version__
+from .dashboard import Layout
 from .paths import config_dir
 
 EXTENSION = ".brainstream"
@@ -53,6 +54,9 @@ class Project:
     #: Task label -> {"TaskDescription": .., "Instructions": ..}, as
     #: last entered when recording it.
     tasks: dict[str, dict] = field(default_factory=dict)
+    #: The dashboard's layout (see :mod:`brainstream.dashboard`); empty
+    #: until one is chosen, when the dashboard shows every visualization.
+    dashboard: dict = field(default_factory=dict)
 
     # -- files -----------------------------------------------------------
 
@@ -92,6 +96,8 @@ class Project:
         values = {k: v for k, v in data.items() if k in known}
         devices = values.get("devices") or {}
         values["devices"] = {str(k): dict(v or {}) for k, v in devices.items()}
+        if not isinstance(values.get("dashboard"), dict):
+            values["dashboard"] = {}
         return cls(path=path, **values)
 
     def save(self) -> None:
@@ -114,7 +120,17 @@ class Project:
         self.save()
 
     def remove_device(self, device_type: str) -> None:
+        """Forgets the device, its configuration and its visualizations
+        on the dashboard."""
         self.devices.pop(device_type, None)
+        if self.dashboard:
+            layout = Layout.from_dict(self.dashboard)
+            layout.keep_devices(self.devices)
+            self.dashboard = layout.to_dict()
+        self.save()
+
+    def set_dashboard(self, layout: Layout) -> None:
+        self.dashboard = layout.to_dict()
         self.save()
 
     def set_device_config(self, device_type: str, config: dict) -> None:

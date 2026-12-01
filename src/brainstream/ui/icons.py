@@ -11,7 +11,7 @@ from . import theme
 
 __all__ = ["battery", "gear", "play", "question", "record", "stop", "wifi",
            "eye", "wave", "plus", "cross", "folder", "app", "dot",
-           "target", "check", "connect", "disconnect"]
+           "target", "check", "connect", "disconnect", "grid"]
 
 
 def app() -> QIcon:
@@ -191,6 +191,19 @@ def target(color: str = theme.ICON) -> QIcon:
         p.drawEllipse(QRectF(s * 0.15, s * 0.15, s * 0.7, s * 0.7))
         p.setBrush(c)
         p.drawEllipse(QPointF(s * 0.5, s * 0.5), s * 0.1, s * 0.1)
+    return _icon(draw, color)
+
+
+def grid(color: str = theme.ICON) -> QIcon:
+    """The dashboard: a wide tile over two small ones."""
+    def draw(p, c, s):
+        p.setPen(QPen(c, s * 0.08, Qt.PenStyle.SolidLine,
+                      Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        r = s * 0.06
+        p.drawRoundedRect(QRectF(s * 0.1, s * 0.12, s * 0.8, s * 0.32), r, r)
+        p.drawRoundedRect(QRectF(s * 0.1, s * 0.56, s * 0.34, s * 0.32), r, r)
+        p.drawRoundedRect(QRectF(s * 0.56, s * 0.56, s * 0.34, s * 0.32), r, r)
     return _icon(draw, color)
 
 

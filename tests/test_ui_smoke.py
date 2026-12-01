@@ -36,6 +36,15 @@ def test_main_window_simulated(tmp_path):
     for key, page in window.pages.items():
         window.column.select(key)
         page.refresh()
+    # The dashboard: every device's visualizations, drawn together.
+    from brainstream.ui.device_column import DASHBOARD
+    from brainstream.ui.tiles import SPECS
+    window.column.select(DASHBOARD)
+    assert window.stack.currentWidget() is window.dashboard
+    assert list(window.dashboard.tiles) == [spec.id for spec in SPECS]
+    for visual in window.dashboard.tiles.values():
+        visual.refresh()
+    window._refresh_view()
     window._refresh_status()
     assert all(d.running for d in window.devices.values())
     window.close()
@@ -146,13 +155,14 @@ def test_hiamp_viewer_auto_scaling_and_raw(tmp_path):
     page = window.pages["hiamp"]
     page.scaling.setCurrentText(AUTO_SCALING)
     assert window.devices["hiamp"].config.view_scaling == AUTO_SCALING
-    page.source.raw.setChecked(True)
-    assert page.source.is_raw()
+    view = page.scope_view          # the page's viewer
+    view.source.raw.setChecked(True)
+    assert view.source.is_raw()
     deadline = time.time() + 1.5
     while time.time() < deadline:
         app.processEvents()
         page.refresh()
         time.sleep(0.05)
-    assert page.scope.scale_uv > 0
-    assert "µV per row" in page.scope.item.getAxis("left").labelText
+    assert view.scope.scale_uv > 0
+    assert "µV per row" in view.scope.item.getAxis("left").labelText
     window.close()

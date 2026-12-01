@@ -1,5 +1,5 @@
-"""The left column: the project, its devices with their state, and the
-supported devices it does not use yet."""
+"""The left column: the project, the dashboard, the project's devices
+with their state, and the supported devices it does not use yet."""
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -11,6 +11,8 @@ from ..devices.base import IDLE, RUNNING, STARTING, STOPPING, Device
 from . import icons, theme
 
 PROJECT = "project"
+#: The dashboard's entry (no device type is called this).
+DASHBOARD = "dashboard"
 
 
 class Card(QFrame):
@@ -121,6 +123,11 @@ class DeviceColumn(QWidget):
         card = Card(icons.app(), project_name, output)
         card.clicked.connect(lambda: self.select(PROJECT))
         self.cards[PROJECT] = card
+        self.column.addWidget(card)
+        card = Card(icons.grid(), "Dashboard",
+                    "Every device's views together")
+        card.clicked.connect(lambda: self.select(DASHBOARD))
+        self.cards[DASHBOARD] = card
         self.column.addWidget(card)
 
         self.column.addWidget(self._title("Devices"))

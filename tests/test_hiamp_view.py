@@ -2,8 +2,8 @@
 #46) and its Auto scaling (issue #45)."""
 import numpy as np
 
-from brainstream.ui.hiamp_page import (AUTO_STEPS, auto_scale,
-                                       detrend_sweep)
+from brainstream.ui.multi_scope import (AUTO_STEPS, auto_scale,
+                                        detrend_sweep)
 
 
 def _sweep(signal, capacity):
