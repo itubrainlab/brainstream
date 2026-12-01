@@ -60,8 +60,8 @@ class GP3Config(DeviceConfig):
     #: it), and its name; empty lets OpenGP3 choose, a built-in one first.
     webcam_id: str = ""
     webcam_name: str = ""
-    # remote
-    host: str = "127.0.0.1"
+    # remote: the lab's stimulus computer by default (issue #41)
+    host: str = "10.0.0.2"
     port: int = 4242
     #: Where calibration targets appear in remote mode: "tracker" (the
     #: server's screen) or "here".

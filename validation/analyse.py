@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -1170,9 +1171,24 @@ def analyse(root: Path, sub: str, ses: str = "", task: str = "facevalidation",
             import matplotlib.pyplot as plt  # noqa: F811
         except ImportError:
             plt = None
-    checks = [check_alpha(rec, plt, out), check_eeg_quality(rec),
-              check_gaze(rec, plt, out), check_n170(rec, plt, out),
-              check_sync(rec, plt, out), video_setup(rec)]
+    steps = [("Alpha", lambda: check_alpha(rec, plt, out)),
+             ("EEG signal quality", lambda: check_eeg_quality(rec)),
+             ("Gaze accuracy", lambda: check_gaze(rec, plt, out)),
+             ("N170", lambda: check_n170(rec, plt, out)),
+             ("Synchronisation", lambda: check_sync(rec, plt, out)),
+             ("Screen recording setup", lambda: video_setup(rec))]
+    checks = []
+    for name, step in steps:
+        # One check that breaks on an unexpected recording does not cost
+        # the report: it is reported as not checked, with the error.
+        try:
+            checks.append(step())
+        except Exception as error:  # noqa: BLE001
+            if plt is not None:
+                plt.close("all")
+            checks.append(Check(name, None, [
+                f"Could not be checked: {type(error).__name__}: {error}"],
+                info=name == "Screen recording setup"))
     if out is not None:
         _write_report(out / "report.md", rec, checks)
     return checks
@@ -1197,20 +1213,65 @@ def _write_report(path: Path, rec: Recording, checks: list[Check]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def locate(root: Path, sub: str, ses: str = "", task: str = "facevalidation"
+           ) -> tuple[Path, str, str]:
+    """The BIDS folder (``~`` expanded, absolute), the subject and the
+    session to analyse; with no session given, the subject's only session
+    that has the task, if its recordings are in session folders. Raises
+    SystemExit, saying what there is, when they are not found."""
+    root = Path(os.path.expanduser(str(root))).resolve()
+    sub = sub.removeprefix("sub-")
+    ses = ses.removeprefix("ses-")
+    if not root.is_dir():
+        raise SystemExit(f"No BIDS folder at {root}. Give the folder "
+                         "brAInStream records into: the project's bids/ "
+                         "unless you chose another.")
+    subject = root / f"sub-{sub}"
+    if not subject.is_dir():
+        found = sorted(d.name for d in root.glob("sub-*") if d.is_dir())
+        raise SystemExit(f"No sub-{sub} in {root}. It has: "
+                         f"{', '.join(found) or 'no subjects'}.")
+    if ses:
+        if not (subject / f"ses-{ses}").is_dir():
+            found = sorted(d.name for d in subject.glob("ses-*"))
+            raise SystemExit(f"No ses-{ses} in {subject}. It has: "
+                             f"{', '.join(found) or 'no sessions'}.")
+        return root, sub, ses
+    if any(subject.glob(f"*/sub-{sub}_task-{task}*")):
+        return root, sub, ""
+    sessions = sorted(d.name.removeprefix("ses-")
+                      for d in subject.glob("ses-*") if d.is_dir()
+                      and any(d.glob(f"*/sub-{sub}_ses-*_task-{task}*")))
+    if len(sessions) == 1:
+        return root, sub, sessions[0]
+    if sessions:
+        raise SystemExit(f"sub-{sub} has task {task} in several sessions "
+                         f"({', '.join(sessions)}): choose one with --ses.")
+    raise SystemExit(f"No {task} recording of sub-{sub} in {subject}. "
+                     "Check --task (the task given when recording).")
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("bids", type=Path, help="the BIDS dataset folder")
     p.add_argument("--sub", required=True)
-    p.add_argument("--ses", default="")
+    p.add_argument("--ses", default="",
+                   help="the session (default: the only one with the task)")
     p.add_argument("--task", default="facevalidation")
     p.add_argument("--run", default="")
     p.add_argument("--out", type=Path, default=None,
                    help="report folder (default: <bids>/derivatives/"
-                        "validation/sub-<sub>)")
+                        "validation/sub-<sub>[_ses-<ses>])")
     args = p.parse_args(argv)
-    out = args.out or (args.bids / "derivatives" / "validation"
-                       / f"sub-{args.sub}")
-    checks = analyse(args.bids, args.sub, args.ses, args.task, args.run, out)
+    root, sub, ses = locate(args.bids, args.sub, args.ses, args.task)
+    if args.out is not None:
+        out = Path(os.path.expanduser(str(args.out))).resolve()
+    else:
+        out = root / "derivatives" / "validation" / (
+            f"sub-{sub}" + (f"_ses-{ses}" if ses else ""))
+    print(f"Analysing sub-{sub}" + (f" ses-{ses}" if ses else "")
+          + f" task-{args.task} in {root}")
+    checks = analyse(root, sub, ses, args.task, args.run, out)
     for c in checks:
         print(f"\n[{_verdict(c)}] {c.name}")
         for line in c.lines:

@@ -12,10 +12,11 @@ from .shimmer import ShimmerDevice
 from .unicorn import UnicornDevice
 from .video import ObsDevice, WebcamDevice
 
-#: Supported devices, in the order the device column lists them.
+#: Supported devices, in the order the device column lists them: the
+#: lab's g.HIamp first (issue #41).
 DEVICE_TYPES: dict[str, type[Device]] = {
-    UnicornDevice.TYPE: UnicornDevice,
     HIampDevice.TYPE: HIampDevice,
+    UnicornDevice.TYPE: UnicornDevice,
     GP3Device.TYPE: GP3Device,
     PolarDevice.TYPE: PolarDevice,
     ShimmerDevice.TYPE: ShimmerDevice,

@@ -56,6 +56,14 @@ SIMULATED_SERIAL = "HA-SIMULATED"
 SIMULATED_CHANNELS = 64
 #: No amplifier filter (the driver's index for none).
 NO_FILTER = -1
+#: The USB link's delay taken off the time stamps unless set otherwise:
+#: the lab's measured value for the g.HIamp.
+DEFAULT_LATENCY_MS = 10.0
+#: The amplifier filters the lab records with, chosen the first time the
+#: amplifier lists its filters at a sampling rate, when it offers them: a
+#: 0.1-100 Hz band-pass and a 50 Hz notch.
+DEFAULT_BANDPASS_HZ = (0.1, 100.0)
+DEFAULT_NOTCH_HZ = 50.0
 #: g.tec's Windows service, which g.Pype asks for the amplifier; it
 #: sometimes stops answering until it is restarted.
 WINDOWS_SERVICE = "g.tec Device Service (GDS)"
@@ -94,15 +102,29 @@ def amplifier_filter(entry: dict, kind: str) -> dict:
 
 
 def default_bandpass(offered: list[dict], fs: float) -> Optional[dict]:
-    """The default band-pass among the amplifier's: a 0.1 Hz high-pass
+    """The default band-pass among the amplifier's: the lab's 0.1-100 Hz
+    (:data:`DEFAULT_BANDPASS_HZ`) when offered, else a 0.1 Hz high-pass
     with no low-pass (or one at half the sampling rate), else the
-    band-pass from 0.1 Hz with the highest low-pass; None if neither is
-    offered."""
+    band-pass from 0.1 Hz with the highest low-pass; None if none of
+    these is offered."""
+    low, high = DEFAULT_BANDPASS_HZ
+    lab = [f for f in offered if abs(f["low"] - low) < 1e-6
+           and abs(f["high"] - high) < 1e-6]
+    if lab:
+        return lab[0]
     from_01 = [f for f in offered if abs(f["low"] - 0.1) < 1e-6]
     open_top = [f for f in from_01 if not f["high"] or f["high"] >= fs / 2]
     if open_top:
         return open_top[0]
     return max(from_01, key=lambda f: f["high"], default=None)
+
+
+def default_notch(offered: list[dict]) -> Optional[dict]:
+    """The default notch among the amplifier's: the one around
+    :data:`DEFAULT_NOTCH_HZ` (the narrowest, if several); None if none."""
+    around = [f for f in offered
+              if f["low"] <= DEFAULT_NOTCH_HZ <= f["high"]]
+    return min(around, key=lambda f: f["high"] - f["low"], default=None)
 
 
 def describe_amplifier_filter(f: dict, notch: bool = False) -> str:
@@ -141,7 +163,7 @@ class HIampConfig(DeviceConfig):
     #: Record the digital input (TRIG).
     digital_input: bool = True
     #: Delay of the USB link, in ms, taken off the time stamps.
-    latency_ms: float = 0.0
+    latency_ms: float = DEFAULT_LATENCY_MS
     reference: str = "64"
     ground: str = ""
     placement: str = "10-20"
@@ -183,8 +205,9 @@ class HIampConfig(DeviceConfig):
 
     def learn_filters(self, found: dict[str, list[dict]]) -> None:
         """Keeps the filters the amplifier offers at the sampling rate.
-        The first time a rate's filters are known, the band-pass is set
-        to the default (see :func:`default_bandpass`)."""
+        The first time a rate's filters are known, the band-pass and the
+        notch, if none is chosen yet, are set to the defaults (see
+        :func:`default_bandpass` and :func:`default_notch`)."""
         if not any(found.values()):
             return
         rate = str(int(self.sampling_rate))
@@ -197,6 +220,10 @@ class HIampConfig(DeviceConfig):
                                        float(self.sampling_rate))
             if default is not None:
                 self.amp_bandpass = default["index"]
+        if first and int(self.amp_notch) == NO_FILTER:
+            default = default_notch(found.get("notch", []))
+            if default is not None:
+                self.amp_notch = default["index"]
 
     def chosen_filter(self, kind: str) -> Optional[dict]:
         """The amplifier filter chosen of ``kind``; None for none."""

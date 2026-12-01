@@ -154,8 +154,11 @@ class DeviceColumn(QWidget):
             card.button.setVisible(True)
             card.button.clicked.connect(
                 lambda _=False, k=key: self.add_requested.emit(k))
-            card.clicked.connect(lambda k=key: self.add_requested.emit(k))
-            card.setToolTip(f"Add the {cls.NAME} to the project")
+            # Only the + button adds it: clicking the card itself does
+            # nothing, so a device is not added by mistake (issue #43).
+            card.setCursor(Qt.CursorShape.ArrowCursor)
+            card.setToolTip(f"Not in the project: press + to add the "
+                            f"{cls.NAME}")
             self.column.addWidget(card)
         self.column.addStretch(1)
         if self.current not in self.cards:
