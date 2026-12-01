@@ -3,18 +3,17 @@ the events as they arrive."""
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QPushButton,
-                               QSplitter, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QPushButton, QSplitter,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..devices.lsl import LslDevice, find_streams
 from . import icons, theme
 from .device_page import DevicePage
-from .forms import ConfigForm, hint, panel, row
+from .forms import ConfigForm, hint, panel, row, table
+from .visuals import LslEvents
 
 FIELDS = ("name", "type", "source_id")
 
@@ -23,20 +22,9 @@ class _Found(QObject):
     found = Signal(object)
 
 
-def _table(headers: list[str]) -> QTableWidget:
-    table = QTableWidget(0, len(headers))
-    table.setHorizontalHeaderLabels(headers)
-    table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setSectionResizeMode(
-        QHeaderView.ResizeMode.Stretch)
-    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-    return table
-
-
 class LslPage(DevicePage):
     def __init__(self, device: LslDevice, parent=None):
         super().__init__(device, parent)
-        self._shown_events = 0
         self._filling = False
 
         # Streams to record
@@ -47,7 +35,7 @@ class LslPage(DevicePage):
             "Every stream matching a row is recorded; an empty field "
             "matches anything. Streams are found whenever they appear, "
             "also while recording."))
-        self.selectors = _table(["Name", "Type", "Source id", "Connected"])
+        self.selectors = table(["Name", "Type", "Source id", "Connected"])
         self.selectors.itemChanged.connect(self._edited)
         column.addWidget(self.selectors, 1)
         add = QPushButton(icons.plus(), "Add")
@@ -61,8 +49,8 @@ class LslPage(DevicePage):
         net = QWidget()
         column2 = QVBoxLayout(net)
         column2.setContentsMargins(0, 0, 0, 0)
-        self.network = _table(["Name", "Type", "Channels", "Rate", "Format",
-                               "Host"])
+        self.network = table(["Name", "Type", "Channels", "Rate", "Format",
+                              "Host"])
         self.network.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers)
         self.network.itemDoubleClicked.connect(lambda _: self._use())
@@ -75,18 +63,14 @@ class LslPage(DevicePage):
         self._found: list[dict] = []
 
         # Events
-        self.events = _table(["Time", "Stream", "Value", ""])
-        self.events.setEditTriggers(
-            QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.events.horizontalHeader().setSectionResizeMode(
-            3, QHeaderView.ResizeMode.ResizeToContents)
+        self.events_view = LslEvents(device)
 
         top = QSplitter(Qt.Orientation.Horizontal)
         top.addWidget(panel("Streams to record", box))
         top.addWidget(panel("On the network", net))
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(top)
-        split.addWidget(panel("Events", self.events))
+        split.addWidget(self.events_view)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
         self.tabs.addTab(split, icons.device("lsl"), "Streams")
@@ -220,25 +204,8 @@ class LslPage(DevicePage):
             self._connected()
 
     def refresh(self):
-        d = self.device
         self._connected()
-        if d.received == self._shown_events:
-            return
-        new = d.received - self._shown_events
-        self._shown_events = d.received
-        latest = list(d.log)[-min(new, 200):]
-        for ev in latest:
-            self.events.insertRow(0)
-            when = datetime.fromtimestamp(ev.time).strftime("%H:%M:%S.%f")[:-3]
-            recorded = d.recording
-            for c, text in enumerate((when, ev.trial_type, ev.value,
-                                      "● REC" if recorded else "")):
-                item = QTableWidgetItem(text)
-                if c == 3:
-                    item.setForeground(QColor(theme.RECORDING))
-                self.events.setItem(0, c, item)
-        while self.events.rowCount() > 300:
-            self.events.removeRow(self.events.rowCount() - 1)
+        self.events_view.refresh()
 
     def status_icons(self):
         d = self.device

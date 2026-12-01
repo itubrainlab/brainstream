@@ -4,10 +4,11 @@ from __future__ import annotations
 from typing import Callable
 
 from PySide6.QtCore import QObject, QSize, Qt, Signal
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox,
-                               QDoubleSpinBox, QFormLayout, QFrame,
-                               QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-                               QSpinBox, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox,
+                               QComboBox, QDoubleSpinBox, QFormLayout,
+                               QFrame, QGroupBox, QHBoxLayout, QHeaderView,
+                               QLabel, QLineEdit, QSpinBox, QTableWidget,
+                               QToolButton, QVBoxLayout, QWidget)
 
 
 class ConfigForm(QGroupBox):
@@ -146,6 +147,17 @@ class SourceToggle(QWidget):
 
     def set_raw(self, on: bool) -> None:
         (self.raw if on else self.filtered).setChecked(True)
+
+
+def table(headers: list[str]) -> QTableWidget:
+    """A table of whole rows, its columns sharing the width."""
+    table = QTableWidget(0, len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.verticalHeader().setVisible(False)
+    table.horizontalHeader().setSectionResizeMode(
+        QHeaderView.ResizeMode.Stretch)
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    return table
 
 
 def tool(icon, tip: str, size: int = 24) -> QToolButton:

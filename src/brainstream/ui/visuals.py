@@ -15,21 +15,24 @@ from datetime import datetime
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QGroupBox, QLabel, QVBoxLayout,
-                               QWidget)
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QGroupBox,
+                               QHeaderView, QLabel, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from .. import presets
 from ..devices.base import Device
 from ..devices.gp3 import COL, GP3Device
 from ..devices.gp3_backends import EyeView
 from ..devices.hiamp import HIampDevice
+from ..devices.lsl import LslDevice
 from ..devices.polar import ECG_RATE, PolarDevice
 from ..devices.shimmer import RANGE_SPAN, ShimmerDevice
 from ..devices.unicorn import EEG, NUM_EEG, SAMPLING_RATE, UnicornDevice
 from . import power_spectrum as spectrum
 from . import quality, theme
 from .eye_widgets import EYE_COLOURS, EyeViewWidget, GazeScreen, QualityPlot
-from .forms import SourceToggle, fill_panel, hint, row
+from .forms import SourceToggle, fill_panel, hint, row, table
 from .multi_scope import MultiScope
 from .scope import Scope
 from .spectrum_view import SpectrumView
@@ -653,3 +656,43 @@ class ShimmerPpg(Visual):
             t = rows[:, 0] - rows[-1, 0]
             keep = t > -PPG_SECONDS
             self.ppg_curve.setData(t[keep], rows[keep, 4])
+
+
+# -- LSL streams --------------------------------------------------------------
+
+#: Events the LSL log keeps, newest first.
+EVENT_ROWS = 300
+
+
+class LslEvents(Visual):
+    """The LSL streams' samples as they arrive, newest first, marked when
+    they were recorded."""
+
+    def __init__(self, device: LslDevice, parent=None):
+        self.events = table(["Time", "Stream", "Value", ""])
+        self.events.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.events.horizontalHeader().setSectionResizeMode(
+            3, QHeaderView.ResizeMode.ResizeToContents)
+        self._shown_events = 0
+        super().__init__(device, "Events", self.events, parent=parent)
+
+    def refresh(self) -> None:
+        d = self.device
+        if d.received == self._shown_events:
+            return
+        new = d.received - self._shown_events
+        self._shown_events = d.received
+        latest = list(d.log)[-min(new, 200):]
+        for ev in latest:
+            self.events.insertRow(0)
+            when = datetime.fromtimestamp(ev.time).strftime("%H:%M:%S.%f")[:-3]
+            recorded = d.recording
+            for c, text in enumerate((when, ev.trial_type, ev.value,
+                                      "● REC" if recorded else "")):
+                item = QTableWidgetItem(text)
+                if c == 3:
+                    item.setForeground(QColor(theme.RECORDING))
+                self.events.setItem(0, c, item)
+        while self.events.rowCount() > EVENT_ROWS:
+            self.events.removeRow(self.events.rowCount() - 1)

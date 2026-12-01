@@ -7,9 +7,11 @@ from PySide6.QtWidgets import QApplication
 
 from brainstream.devices import make_device
 from brainstream.ui import quality
+from brainstream.devices.base import Event
 from brainstream.devices.gp3_backends import CalibrationQuality
 from brainstream.ui.visuals import (GP3Calibration, GP3Eyes, GP3Gaze,
-                                    GP3Pupils, HIampScope, PolarEcg,
+                                    GP3Pupils, HIampScope, LslEvents,
+                                    PolarEcg,
                                     PolarHeart, PolarTrend, ShimmerGsr,
                                     ShimmerPpg, ShimmerValue, UnicornScope,
                                     UnicornSpectrum)
@@ -223,3 +225,33 @@ def test_shimmer_pulse_needs_the_ear_clip(tmp_path):
         assert len(ppg.ppg_curve.getData()[0] or []) == 0
     finally:
         pipeline.stop()
+
+
+def test_lsl_event_logs(tmp_path):
+    """Each log shows every event it has not shown yet, newest first,
+    whenever it was made, and keeps the last EVENT_ROWS."""
+    QApplication.instance() or QApplication([])
+    from brainstream.ui.visuals import EVENT_ROWS
+    device = make_device("lsl", {}, tmp_path, simulate=True)
+    first = LslEvents(device)
+    for i in range(3):
+        device._event(Event(time=1000.0 + i, trial_type="markers",
+                            value=str(i)))
+    first.refresh()
+    late = LslEvents(device)
+    late.refresh()
+    for log in (first, late):
+        assert log.events.rowCount() == 3
+        assert [log.events.item(r, 2).text() for r in range(3)] ==             ["2", "1", "0"]
+        assert log.events.item(0, 1).text() == "markers"
+        assert log.events.item(0, 3).text() == ""        # not recording
+    first.refresh()                                     # nothing new
+    assert first.events.rowCount() == 3
+    for i in range(3, 3 + EVENT_ROWS):
+        device._event(Event(time=1000.0 + i, trial_type="markers",
+                            value=str(i)))
+        if i % 100 == 0:
+            first.refresh()
+    first.refresh()
+    assert first.events.rowCount() == EVENT_ROWS
+    assert first.events.item(0, 2).text() == str(2 + EVENT_ROWS)
