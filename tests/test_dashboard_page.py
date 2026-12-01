@@ -136,3 +136,16 @@ def test_nothing_to_show(tmp_path):
     assert page.count_label.text() == "1 visualization"
     page.show_layout(Layout(), devices)       # chosen: none
     assert page.tiles == {} and not page.empty.isHidden()
+
+
+def test_default_layout_shows_a_view_once_the_device_allows_it(tmp_path):
+    _app()
+    devices = {"shimmer": make_device("shimmer", {"ppg": False}, tmp_path,
+                                      simulate=True)}
+    page = DashboardPage()
+    page.show_layout(layout_for({}, devices), devices)
+    assert list(page.tiles) == ["shimmer.value", "shimmer.gsr"]
+    devices["shimmer"].config.ppg = True
+    page.config_changed("shimmer")
+    assert list(page.tiles) == ["shimmer.value", "shimmer.gsr",
+                                "shimmer.ppg"]

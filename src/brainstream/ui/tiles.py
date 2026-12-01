@@ -79,13 +79,22 @@ def make_tile(spec: TileSpec, device: Device,
     return visual
 
 
+def specs_of(device_types) -> list[TileSpec]:
+    """Every visualization of these device types, whatever their
+    configuration lets them show now."""
+    types = set(device_types)
+    return [spec for spec in SPECS if spec.device_type in types]
+
+
 def layout_for(stored: dict, devices: dict[str, Device]) -> Layout:
     """The layout to show: the project's own (``stored``), or, when it has
-    not chosen one, every visualization its devices can show."""
+    not chosen one, every visualization of its devices. Those a device's
+    configuration hides now (the Shimmer's pulse, without its ear clip)
+    keep their place, and show when it lets them."""
     if stored:
         return Layout.from_dict(stored)
     return default_layout((spec.id, spec.col_span)
-                          for spec in tiles_for(devices))
+                          for spec in specs_of(devices))
 
 
 def shown_tiles(layout: Layout, devices: dict[str, Device]

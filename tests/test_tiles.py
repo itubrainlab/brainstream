@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QApplication
 from brainstream.dashboard import Layout, Tile
 from brainstream.devices import DEVICE_TYPES, make_device
 from brainstream.ui.tiles import (SPECS, TILES, layout_for, make_tile,
-                                  shown_tiles, tiles_for)
+                                  shown_tiles, specs_of, tiles_for)
 
 
 def _devices(tmp_path, **configs):
@@ -56,6 +56,9 @@ def test_layout_default_or_stored(tmp_path):
     eeg = default.tile("unicorn.scope")
     assert (eeg.row, eeg.col, eeg.col_span) == (0, 0, default.columns)
     assert default.tile("hiamp.scope").col_span == default.columns
+    # A view the configuration hides keeps its place, for when it shows.
+    no_clip = _devices(tmp_path, shimmer={"ppg": False})
+    assert layout_for({}, no_clip).to_dict() == default.to_dict()
     stored = Layout(columns=2, tiles=[Tile("polar.ecg", 0, 1)]).to_dict()
     assert layout_for(stored, devices).to_dict() == stored
     assert layout_for({}, {}).tiles == []
@@ -74,3 +77,9 @@ def test_shown_tiles_leave_out_what_cannot_be_shown(tmp_path):
         ("polar.ecg", "polar.ecg", "polar"),
         ("lsl.events", "lsl.events", "lsl")]
     assert len(layout.tiles) == 5          # kept for when they can be
+
+
+def test_specs_of_device_types():
+    assert [s.id for s in specs_of(["shimmer"])] == [
+        "shimmer.value", "shimmer.gsr", "shimmer.ppg"]
+    assert specs_of([]) == []
