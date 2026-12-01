@@ -48,6 +48,9 @@ HELP = f"""<h3>{APP_NAME} {__version__}</h3>
 <li><b>Devices</b> (left column): pick one to see its data and settings.
 Add a supported device with <b>+</b>, remove one with <b>×</b>.
 Settings are saved in the project as you change them.</li>
+<li><b>Dashboard</b> (left column): every device's views on one page.
+<b>Edit layout…</b> chooses which, and where in its grid; a view can span
+several rows or columns.</li>
 <li><b>Connect</b> (▶) connects every device; each page also has its own
 Connect button.</li>
 <li><b>Gazepoint GP3</b>: check the eyes in the eye view, then

@@ -72,6 +72,14 @@ rest of brAInStream does without it.
   authors. The app opens on a project picker.
 - **UI**: a toolbar over each device's viewer, plus a left column listing the
   project's devices and the supported ones (add with +, remove with ×).
+- **Dashboard** (left column, under the project): every device's live
+  views on one page, in a grid. By default it shows all of them, each
+  device's on rows of their own, the EEG viewers across the whole width.
+  **Edit layout…** chooses the number of columns and, for each view,
+  whether it is shown, its row and column, and how many rows and columns
+  it spans. The layout and each view's own settings (filtered or raw, the
+  g.HIamp's page of channels) are kept in the project; once you choose a
+  layout, devices added later get their views on rows below it.
 - **Unicorn recording filters**: a high-pass, a low-pass and a notch, chosen
   in the Settings from Unicorn Recorder's filters (by default a 0.1 Hz
   high-pass and no low-pass, i.e. half the sampling rate). They are applied
