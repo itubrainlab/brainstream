@@ -9,10 +9,12 @@ quality judged so far) is its own.
 """
 from __future__ import annotations
 
+import time
 from datetime import datetime
 
 import numpy as np
 import pyqtgraph as pg
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QGroupBox, QLabel, QVBoxLayout,
                                QWidget)
 
@@ -21,6 +23,7 @@ from ..devices.base import Device
 from ..devices.gp3 import COL, GP3Device
 from ..devices.gp3_backends import EyeView
 from ..devices.hiamp import HIampDevice
+from ..devices.polar import ECG_RATE, PolarDevice
 from ..devices.unicorn import EEG, NUM_EEG, SAMPLING_RATE, UnicornDevice
 from . import power_spectrum as spectrum
 from . import quality, theme
@@ -29,6 +32,23 @@ from .forms import SourceToggle, fill_panel, hint, row
 from .multi_scope import MultiScope
 from .scope import Scope
 from .spectrum_view import SpectrumView
+
+
+def time_plot(left: str, bottom: str) -> tuple[pg.PlotWidget, pg.PlotItem]:
+    """A plot of a signal over time, in the viewers' colours."""
+    widget = pg.PlotWidget()
+    widget.setBackground(theme.WINDOW)
+    item = widget.getPlotItem()
+    item.setMenuEnabled(False)
+    item.hideButtons()
+    item.setMouseEnabled(False, False)
+    item.showGrid(x=True, y=True, alpha=0.2)
+    item.setLabel("left", left, color=theme.MUTED)
+    item.setLabel("bottom", bottom, color=theme.MUTED)
+    for name in ("left", "bottom"):
+        item.getAxis(name).setPen(pg.mkPen(theme.MUTED))
+        item.getAxis(name).setTextPen(pg.mkPen(theme.TEXT))
+    return widget, item
 
 
 class Visual(QGroupBox):
@@ -413,3 +433,115 @@ class GP3Calibration(Visual):
     def refresh(self) -> None:
         if self._key() != self._shown:
             self.show_quality()
+
+
+# -- Polar H10 ----------------------------------------------------------------
+
+ECG_SECONDS = 8
+TREND_SECONDS = 180
+
+
+class PolarHeart(Visual):
+    """The heart rate, big, as a monitor shows it, with the skin contact,
+    the last RR interval and the battery."""
+
+    def __init__(self, device: PolarDevice, parent=None):
+        side = QWidget()
+        column = QVBoxLayout(side)
+        self.bpm = QLabel("—")
+        self.bpm.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.bpm.setStyleSheet(f"font-size: 64px; font-weight: 700; "
+                               f"color: {theme.BRAND};")
+        unit = QLabel("beats per minute")
+        unit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        unit.setObjectName("Hint")
+        self.contact = QLabel()
+        self.contact.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.rr = QLabel()
+        self.rr.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.rr.setObjectName("Hint")
+        self.battery_label = QLabel()
+        self.battery_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.battery_label.setObjectName("Hint")
+        for w in (self.bpm, unit, self.contact, self.rr, self.battery_label):
+            column.addWidget(w)
+        column.addStretch(1)
+        super().__init__(device, "Heart", side, parent=parent)
+        self.reset()
+
+    def reset(self) -> None:
+        self.bpm.setText("—")
+        self.contact.setText("")
+        self.rr.setText("")
+        self.battery_label.setText("")
+
+    def refresh(self) -> None:
+        d = self.device
+        if d.graph is None:
+            return
+        self.bpm.setText(str(d.heart_rate) if d.heart_rate else "—")
+        if d.contact is False:
+            self.contact.setText("No skin contact: moisten the electrodes")
+            self.contact.setStyleSheet(f"color: {theme.WARNING}")
+        elif d.contact:
+            self.contact.setText("Skin contact")
+            self.contact.setStyleSheet(f"color: {theme.GOOD}")
+        else:
+            self.contact.setText("")
+        beats = list(d.beats)
+        if beats:
+            self.rr.setText(f"last RR {beats[-1][1] * 1000:.0f} ms")
+        battery = d.battery
+        self.battery_label.setText(f"Battery {battery}%" if battery
+                                   is not None else "")
+
+
+class PolarEcg(Visual):
+    """The last seconds of the Polar's ECG."""
+
+    def __init__(self, device: PolarDevice, parent=None):
+        ecg, self.ecg_item = time_plot("ECG (mV)", "Time (s)")
+        self.ecg_item.setXRange(-ECG_SECONDS, 0, padding=0)
+        self.ecg_curve = self.ecg_item.plot(pen=pg.mkPen(theme.TEXT,
+                                                         width=1.2))
+        super().__init__(device, "ECG", ecg, parent=parent)
+
+    def reset(self) -> None:
+        self.ecg_curve.setData([], [])
+
+    def refresh(self) -> None:
+        graph = self.device.graph
+        if graph is None:
+            return
+        rows = graph.ecg_tap.latest(int(ECG_SECONDS * ECG_RATE))
+        if len(rows):
+            t = rows[:, 0] - rows[-1, 0]
+            self.ecg_curve.setData(t, rows[:, 1] / 1000.0)
+
+
+class PolarTrend(Visual):
+    """The heart rate beat by beat, over the last minutes."""
+
+    def __init__(self, device: PolarDevice, parent=None):
+        trend, self.trend_item = time_plot("Heart rate (bpm)", "Time (s)")
+        self.trend_item.setXRange(-TREND_SECONDS, 0, padding=0)
+        self.trend_curve = self.trend_item.plot(
+            pen=pg.mkPen(theme.BRAND, width=1.5), symbol="o", symbolSize=3,
+            symbolBrush=theme.BRAND, symbolPen=None)
+        super().__init__(device, "Heart rate, beat by beat", trend,
+                         parent=parent)
+
+    def reset(self) -> None:
+        self.trend_curve.setData([], [])
+
+    def refresh(self) -> None:
+        d = self.device
+        if d.graph is None:
+            return
+        beats = list(d.beats)
+        if beats:
+            now = time.time()
+            times = np.array([b[0] for b in beats]) - now
+            keep = times > -TREND_SECONDS
+            self.trend_curve.setData(times[keep],
+                                     np.array([b[2] for b in beats])[keep])

@@ -3,85 +3,33 @@ it comes, and the heart rate beat by beat."""
 from __future__ import annotations
 
 import threading
-import time
 
-import numpy as np
-import pyqtgraph as pg
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QLabel, QPushButton, QSplitter,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QComboBox, QPushButton, QSplitter
 
 from ..devices.polar import (ACC_RANGES, ACC_RATES, ECG_RATE, PolarDevice,
                              find_straps)
 from . import icons, theme
 from .device_page import DevicePage
-from .forms import ConfigForm, hint, panel, row
-
-ECG_SECONDS = 8
-TREND_SECONDS = 180
+from .forms import ConfigForm, hint, row
+from .visuals import PolarEcg, PolarHeart, PolarTrend
 
 
 class _Found(QObject):
     found = Signal(object)
 
 
-def _plot(left: str, bottom: str) -> tuple[pg.PlotWidget, pg.PlotItem]:
-    widget = pg.PlotWidget()
-    widget.setBackground(theme.WINDOW)
-    item = widget.getPlotItem()
-    item.setMenuEnabled(False)
-    item.hideButtons()
-    item.setMouseEnabled(False, False)
-    item.showGrid(x=True, y=True, alpha=0.2)
-    item.setLabel("left", left, color=theme.MUTED)
-    item.setLabel("bottom", bottom, color=theme.MUTED)
-    for name in ("left", "bottom"):
-        item.getAxis(name).setPen(pg.mkPen(theme.MUTED))
-        item.getAxis(name).setTextPen(pg.mkPen(theme.TEXT))
-    return widget, item
-
-
 class PolarPage(DevicePage):
     def __init__(self, device: PolarDevice, parent=None):
         super().__init__(device, parent)
-
-        # Heart rate, big, as a monitor shows it.
-        side = QWidget()
-        column = QVBoxLayout(side)
-        self.bpm = QLabel("—")
-        self.bpm.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.bpm.setStyleSheet(f"font-size: 64px; font-weight: 700; "
-                               f"color: {theme.BRAND};")
-        unit = QLabel("beats per minute")
-        unit.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        unit.setObjectName("Hint")
-        self.contact = QLabel()
-        self.contact.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.rr = QLabel()
-        self.rr.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.rr.setObjectName("Hint")
-        self.battery_label = QLabel()
-        self.battery_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.battery_label.setObjectName("Hint")
-        for w in (self.bpm, unit, self.contact, self.rr, self.battery_label):
-            column.addWidget(w)
-        column.addStretch(1)
-
-        ecg, self.ecg_item = _plot("ECG (mV)", "Time (s)")
-        self.ecg_item.setXRange(-ECG_SECONDS, 0, padding=0)
-        self.ecg_curve = self.ecg_item.plot(pen=pg.mkPen(theme.TEXT,
-                                                         width=1.2))
-        trend, self.trend_item = _plot("Heart rate (bpm)", "Time (s)")
-        self.trend_item.setXRange(-TREND_SECONDS, 0, padding=0)
-        self.trend_curve = self.trend_item.plot(
-            pen=pg.mkPen(theme.BRAND, width=1.5), symbol="o", symbolSize=3,
-            symbolBrush=theme.BRAND, symbolPen=None)
-
+        self.heart_view = PolarHeart(device)
+        self.ecg_view = PolarEcg(device)
+        self.trend_view = PolarTrend(device)
         right = QSplitter(Qt.Orientation.Vertical)
-        right.addWidget(panel("ECG", ecg))
-        right.addWidget(panel("Heart rate, beat by beat", trend))
+        right.addWidget(self.ecg_view)
+        right.addWidget(self.trend_view)
         split = QSplitter(Qt.Orientation.Horizontal)
-        split.addWidget(panel("Heart", side))
+        split.addWidget(self.heart_view)
         split.addWidget(right)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 4)
@@ -164,48 +112,17 @@ class PolarPage(DevicePage):
     # -- live ----------------------------------------------------------------------------
 
     def _idle(self):
-        self.bpm.setText("—")
-        self.contact.setText("")
-        self.rr.setText("")
-        self.battery_label.setText("")
-        self.ecg_curve.setData([], [])
-        self.trend_curve.setData([], [])
+        for view in (self.heart_view, self.ecg_view, self.trend_view):
+            view.reset()
 
     def set_state(self, state):
         super().set_state(state)
-        if state != "running" and hasattr(self, "bpm"):
+        if state != "running" and hasattr(self, "heart_view"):
             self._idle()
 
     def refresh(self):
-        d = self.device
-        graph = d.graph
-        if graph is None:
-            return
-        self.bpm.setText(str(d.heart_rate) if d.heart_rate else "—")
-        if d.contact is False:
-            self.contact.setText("No skin contact: moisten the electrodes")
-            self.contact.setStyleSheet(f"color: {theme.WARNING}")
-        elif d.contact:
-            self.contact.setText("Skin contact")
-            self.contact.setStyleSheet(f"color: {theme.GOOD}")
-        else:
-            self.contact.setText("")
-        beats = list(d.beats)
-        if beats:
-            self.rr.setText(f"last RR {beats[-1][1] * 1000:.0f} ms")
-        battery = d.battery
-        self.battery_label.setText(f"Battery {battery}%" if battery
-                                   is not None else "")
-        rows = graph.ecg_tap.latest(int(ECG_SECONDS * ECG_RATE))
-        if len(rows):
-            t = rows[:, 0] - rows[-1, 0]
-            self.ecg_curve.setData(t, rows[:, 1] / 1000.0)
-        if beats:
-            now = time.time()
-            times = np.array([b[0] for b in beats]) - now
-            keep = times > -TREND_SECONDS
-            self.trend_curve.setData(times[keep],
-                                     np.array([b[2] for b in beats])[keep])
+        for view in (self.heart_view, self.ecg_view, self.trend_view):
+            view.refresh()
 
     def status_icons(self):
         d = self.device

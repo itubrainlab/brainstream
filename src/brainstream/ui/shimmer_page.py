@@ -12,7 +12,7 @@ from ..devices.shimmer import (RANGE_SPAN, RATES, ShimmerDevice, find_ports,
 from . import icons, theme
 from .device_page import DevicePage
 from .forms import ConfigForm, hint, panel, row
-from .polar_page import _plot
+from .visuals import time_plot as _plot
 
 GSR_SECONDS = 60
 PPG_SECONDS = 8

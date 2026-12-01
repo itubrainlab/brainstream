@@ -9,7 +9,8 @@ from brainstream.devices import make_device
 from brainstream.ui import quality
 from brainstream.devices.gp3_backends import CalibrationQuality
 from brainstream.ui.visuals import (GP3Calibration, GP3Eyes, GP3Gaze,
-                                    GP3Pupils, HIampScope, UnicornScope,
+                                    GP3Pupils, HIampScope, PolarEcg,
+                                    PolarHeart, PolarTrend, UnicornScope,
                                     UnicornSpectrum)
 
 from conftest import connect_all
@@ -156,3 +157,27 @@ def test_gp3_views(tmp_path):
     device.calibration_done(check)
     calibration.refresh()
     assert calibration.validation.text() == f"Validation: {check.summary()}"
+
+
+def test_polar_views(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    device = make_device("polar", {}, tmp_path, simulate=True)
+    heart, ecg, trend = (PolarHeart(device), PolarEcg(device),
+                         PolarTrend(device))
+    assert heart.bpm.text() == "—"
+    pipeline = connect_all([device])
+    try:
+        _wait(app, 2.5)
+        for view in (heart, ecg, trend):
+            view.refresh()
+        assert heart.bpm.text().isdigit()       # the strap's last rate
+        assert heart.rr.text().startswith("last RR ")
+        assert len(ecg.ecg_curve.getData()[0]) > 0
+        assert len(trend.trend_curve.getData()[0]) > 0
+    finally:
+        pipeline.stop()
+    for view in (heart, ecg, trend):
+        view.reset()
+    assert heart.bpm.text() == "—" and heart.rr.text() == ""
+    assert len(ecg.ecg_curve.getData()[0] or []) == 0
+    assert len(trend.trend_curve.getData()[0] or []) == 0
