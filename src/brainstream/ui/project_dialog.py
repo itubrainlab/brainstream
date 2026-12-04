@@ -34,7 +34,7 @@ def brand(size: int = 56) -> QWidget:
         f'<span style="font-size:24px;font-weight:700">br</span>'
         f'<span style="font-size:24px;font-weight:800;color:{theme.BRAND}">'
         f'AI</span><span style="font-size:24px;font-weight:700">n</span>'
-        f'<span style="font-size:24px;color:{theme.MUTED}"> dump</span>')
+        f'<span style="font-size:24px;color:{theme.MUTED}">Stream</span>')
     column.addWidget(title)
     sub = QLabel(f"Multi-device recording for the brAIn lab · "
                  f"v{__version__}")

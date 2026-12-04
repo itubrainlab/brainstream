@@ -177,7 +177,7 @@ class MainWindow(QMainWindow):
         logo.setPixmap(icons.app().pixmap(QSize(26, 26)))
         row.addWidget(logo)
         for text, name in (("br", "Brand"), ("AI", "BrandAI"), ("n", "Brand"),
-                           (" dump", "BrandSub")):
+                           ("Stream", "BrandSub")):
             label = QLabel(text)
             label.setObjectName(name)
             row.addWidget(label)
